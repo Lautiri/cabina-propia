@@ -7,6 +7,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::mirror::{AppMode, MirrorSettings};
+use crate::media::settings::{MAX_VIDEO_SECONDS, MIN_VIDEO_SECONDS};
+use crate::media::Experience;
 use crate::db::{Db, DbError};
 use crate::printing::queue::{calibration_key, SETTING_OVERSCAN_PCT};
 use crate::printing::Calibration;
@@ -39,6 +41,10 @@ pub struct BoothSettings {
     pub language: String,
     /// Default guest experience; an event may override it.
     pub mode: AppMode,
+    /// What guests take home: the photo strip (default), a video, a GIF or a boomerang.
+    pub experience: Experience,
+    /// Length of the video experience.
+    pub video_seconds: u32,
     /// Skip the launcher on boot and start the last mode (kiosk reboot-safe).
     pub auto_start_last_mode: bool,
     pub mirror: MirrorSettings,
@@ -68,6 +74,8 @@ impl Default for BoothSettings {
             thanks_text: String::new(),
             language: "es".into(),
             mode: AppMode::default(),
+            experience: Experience::default(),
+            video_seconds: 10,
             auto_start_last_mode: false,
             mirror: MirrorSettings::default(),
         }
@@ -141,6 +149,9 @@ impl BoothSettings {
         }
         if !matches!(self.language.as_str(), "es" | "en") {
             bad("language", "must be es or en");
+        }
+        if !(MIN_VIDEO_SECONDS..=MAX_VIDEO_SECONDS).contains(&self.video_seconds) {
+            bad("videoSeconds", "must be between 3 and 30");
         }
         self.mirror.validate_into(&mut issues);
         if issues.is_empty() { Ok(()) } else { Err(issues) }
@@ -245,6 +256,17 @@ mod tests {
         assert!(!d.auto_start_last_mode);
         let old: BoothSettings = serde_json::from_str(r#"{"countdownSeconds":4}"#).unwrap();
         assert_eq!((old.mode, old.mirror), (AppMode::Booth, MirrorSettings::default()), "settings stored before the mirror existed still load");
+    }
+
+    #[test]
+    fn experience_defaults_to_the_strip_and_video_length_is_validated() {
+        let d = BoothSettings::default();
+        assert_eq!((d.experience, d.video_seconds), (Experience::Strip, 10));
+        let old: BoothSettings = serde_json::from_str(r#"{"countdownSeconds":4}"#).unwrap();
+        assert_eq!(old.experience, Experience::Strip, "settings stored before clips existed still load");
+        assert_eq!(fields(&BoothSettings { video_seconds: 2, ..Default::default() }), vec!["videoSeconds"]);
+        assert_eq!(fields(&BoothSettings { video_seconds: 31, ..Default::default() }), vec!["videoSeconds"]);
+        assert!(BoothSettings { video_seconds: 30, experience: Experience::Boomerang, ..Default::default() }.validate().is_ok());
     }
 
     #[test]

@@ -1,0 +1,497 @@
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use super::*;
+use crate::media::fake::{Behavior, FakeDisk, FakeEncoder, FakeKiller, FakeSource, FakeUploader};
+use crate::media::settings::MediaSettings;
+
+struct ManualClock(AtomicI64);
+
+impl Clock for ManualClock {
+    fn now_ms(&self) -> i64 {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+#[derive(Default)]
+struct Recorded(Mutex<Vec<MediaEvent>>);
+
+impl MediaListener for Recorded {
+    fn on_event(&self, event: &MediaEvent) -> bool {
+        self.0.lock().unwrap().push(event.clone());
+        true
+    }
+}
+
+struct Fx {
+    q: Arc<MediaQueue>,
+    db: Db,
+    enc: Arc<FakeEncoder>,
+    up: Arc<FakeUploader>,
+    killer: Arc<FakeKiller>,
+    disk: Arc<FakeDisk>,
+    clock: Arc<ManualClock>,
+    events: Arc<Recorded>,
+    source: Arc<FakeSource>,
+    dir: tempfile::TempDir,
+}
+
+fn fx_with(script: Vec<Behavior>, source: Arc<FakeSource>, timeout: Option<Duration>) -> Fx {
+    let db = Db::open_in_memory().unwrap();
+    db.conn().execute("INSERT INTO events (name, layout_id) VALUES ('Boda', 'l')", []).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let enc = FakeEncoder::new(script);
+    let up = Arc::new(FakeUploader::with_db(db.clone()));
+    let killer = Arc::new(FakeKiller::default());
+    let disk = FakeDisk::with_free(500 * 1024 * 1024 * 1024);
+    let clock = Arc::new(ManualClock(AtomicI64::new(1_000_000)));
+    let mut config = MediaConfig::new(dir.path().to_path_buf());
+    config.timeout_override = timeout;
+    let q = Arc::new(MediaQueue::new(db.clone(), enc.clone(), source.clone(), up.clone(), disk.clone(), killer.clone(), clock.clone(), config));
+    let events = Arc::new(Recorded::default());
+    q.set_listener(events.clone());
+    Fx { q, db, enc, up, killer, disk, clock, events, source, dir }
+}
+
+fn fx(script: Vec<Behavior>) -> Fx {
+    fx_with(script, FakeSource::new(), None)
+}
+
+fn job(kind: ClipKind) -> NewMediaJob {
+    NewMediaJob { kind, event_id: Some(1), session_id: Some(9), seconds: Some(3), mirror: false }
+}
+
+fn set(db: &Db, f: impl FnOnce(&mut MediaSettings)) {
+    let mut s = settings::load(db);
+    f(&mut s);
+    settings::save(db, &s).unwrap();
+}
+
+fn arg_after<'a>(args: &'a [String], flag: &str) -> &'a str {
+    let i = args.iter().position(|a| a == flag).unwrap_or_else(|| panic!("{flag} not in {args:?}"));
+    &args[i + 1]
+}
+
+fn graph_width(args: &[String]) -> u32 {
+    let g = arg_after(args, "-filter_complex");
+    let start = g.find("scale=").unwrap() + 6;
+    g[start..].split(':').next().unwrap().parse().unwrap()
+}
+
+const MB: usize = 1024 * 1024;
+
+#[test]
+fn a_video_streams_raw_frames_into_ffmpeg_and_is_registered_and_queued_for_upload() {
+    let f = fx(vec![Behavior::Ok { bytes: 5000 }]);
+    let queued = f.q.enqueue(&job(ClipKind::Video)).unwrap();
+    assert_eq!(queued.state, JobState::Queued);
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Done { job_id: queued.id });
+
+    let done = f.q.get(queued.id).unwrap();
+    assert_eq!(done.state, JobState::Done);
+    assert!(done.encode_ms.is_some());
+    let calls = f.enc.calls();
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0].stdin, "video frames travel through stdin");
+    assert_eq!(arg_after(&calls[0].args, "-video_size"), "640x360", "the size of the first frame");
+    assert_eq!(f.enc.frames_written.load(Ordering::SeqCst), 90, "3 s at 30 fps");
+    assert_eq!(f.source.specs.lock().unwrap()[0], ClipSpec { frames: 90, fps: 30, high_quality: false });
+
+    let out = &done.outputs[0];
+    assert_eq!((out.kind.as_str(), out.mime.as_str(), out.size), ("video", "video/mp4", 5000));
+    assert!(std::path::Path::new(&out.path).is_file());
+    assert!(out.path.contains("event_1"), "{}", out.path);
+    assert!(!f.dir.path().join("tmp").join(format!("job_{}", queued.id)).exists(), "scratch is cleaned");
+    assert_eq!(f.up.calls.lock().unwrap().as_slice(), &[(1, UploadKind::Video, out.path.clone())]);
+    assert_eq!(out.upload_id, Some(1));
+    assert_eq!(f.q.output_path(out.id).unwrap(), out.path);
+}
+
+#[test]
+fn progress_reaches_the_ui_for_recording_and_processing_and_the_final_state() {
+    let f = fx(vec![Behavior::Ok { bytes: 10 }]);
+    let j = f.q.enqueue(&job(ClipKind::Video)).unwrap();
+    f.q.tick().unwrap();
+    let ev = f.events.0.lock().unwrap().clone();
+    let recording: Vec<u32> = ev.iter().filter_map(|e| match e {
+        MediaEvent::Progress { phase, percent, .. } if phase == "recording" => Some(*percent),
+        _ => None,
+    }).collect();
+    assert_eq!(recording.last(), Some(&100));
+    assert!(recording.windows(2).all(|w| w[0] < w[1]), "monotonic, no repeats: {recording:?}");
+    assert!(ev.iter().any(|e| matches!(e, MediaEvent::Progress { phase, .. } if phase == "processing")));
+    let states: Vec<JobState> = ev.iter().filter_map(|e| match e { MediaEvent::Job { job } if job.id == j.id => Some(job.state), _ => None }).collect();
+    assert_eq!(states.first(), Some(&JobState::Queued));
+    assert!(states.contains(&JobState::Encoding));
+    assert_eq!(states.last(), Some(&JobState::Done));
+}
+
+#[test]
+fn video_options_reach_the_ffmpeg_command() {
+    let f = fx(vec![Behavior::Ok { bytes: 10 }]);
+    set(&f.db, |s| {
+        s.crf = 28;
+        s.slow_motion = 2.0;
+        s.max_height = 270;
+    });
+    f.q.enqueue(&NewMediaJob { mirror: true, ..job(ClipKind::Video) }).unwrap();
+    f.q.tick().unwrap();
+    let a = f.enc.calls()[0].args.clone();
+    assert_eq!(arg_after(&a, "-crf"), "28");
+    let vf = arg_after(&a, "-vf");
+    assert!(vf.contains("hflip") && vf.contains("setpts=2*PTS") && vf.contains("scale=480:270"), "{vf}");
+}
+
+#[test]
+fn a_gif_is_retried_smaller_until_it_fits_the_size_cap() {
+    let f = fx(vec![Behavior::Ok { bytes: 3 * MB }, Behavior::Ok { bytes: MB + MB / 2 }, Behavior::Ok { bytes: 600 * 1024 }]);
+    set(&f.db, |s| s.gif_max_mb = 1);
+    let j = f.q.enqueue(&job(ClipKind::Gif)).unwrap();
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Done { job_id: j.id });
+    let calls = f.enc.calls();
+    assert_eq!(calls.len(), 3, "two retries");
+    assert!(calls.iter().all(|c| !c.stdin), "gifs read the frame sequence from disk");
+    let widths: Vec<u32> = calls.iter().map(|c| graph_width(&c.args)).collect();
+    assert_eq!(widths[0], 480);
+    assert!(widths[0] > widths[1] && widths[1] > widths[2], "{widths:?}");
+    let out = &f.q.get(j.id).unwrap().outputs;
+    assert_eq!(out.len(), 1);
+    assert_eq!((out[0].kind.as_str(), out[0].size, out[0].mime.as_str()), ("gif", 600 * 1024, "image/gif"));
+    assert_eq!(out[0].width, widths[2]);
+    assert_eq!(f.up.calls.lock().unwrap()[0].1, UploadKind::Gif);
+    assert_eq!(f.source.specs.lock().unwrap()[0], ClipSpec { frames: 30, fps: 10, high_quality: false });
+}
+
+#[test]
+fn a_gif_that_never_fits_stops_after_the_attempt_budget_and_keeps_the_smallest() {
+    let f = fx(vec![Behavior::Ok { bytes: 20 * MB }]);
+    set(&f.db, |s| s.gif_max_mb = 1);
+    let j = f.q.enqueue(&job(ClipKind::Gif)).unwrap();
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Done { job_id: j.id });
+    let attempts = f.enc.calls().len() as u32;
+    assert!((3..=sizecap::MAX_ATTEMPTS).contains(&attempts), "bounded retries, got {attempts}");
+    assert_eq!(f.q.get(j.id).unwrap().outputs.len(), 1);
+    let leftovers = std::fs::read_dir(f.dir.path().join("tmp")).map(|d| d.count()).unwrap_or(0);
+    assert_eq!(leftovers, 0, "attempt files are removed");
+}
+
+#[test]
+fn the_gif_frame_sequence_is_written_to_scratch_for_ffmpeg() {
+    let f = fx(vec![Behavior::Ok { bytes: 10 }]);
+    f.q.enqueue(&job(ClipKind::Gif)).unwrap();
+    f.q.tick().unwrap();
+    let input = arg_after(&f.enc.calls()[0].args, "-i").to_string();
+    assert!(input.ends_with("frame_%04d.jpg"), "{input}");
+}
+
+#[test]
+fn a_boomerang_exports_an_mp4_and_optionally_a_gif() {
+    let f = fx(vec![Behavior::Ok { bytes: 4000 }, Behavior::Ok { bytes: 900 }]);
+    set(&f.db, |s| s.boomerang_also_gif = true);
+    let j = f.q.enqueue(&job(ClipKind::Boomerang)).unwrap();
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Done { job_id: j.id });
+    let calls = f.enc.calls();
+    assert_eq!(calls.len(), 2);
+    assert!(arg_after(&calls[0].args, "-filter_complex").contains("reverse"));
+    assert!(calls[0].args.contains(&"libx264".to_string()) && !calls[1].args.contains(&"libx264".to_string()));
+    let out = f.q.get(j.id).unwrap().outputs;
+    assert_eq!(out.iter().map(|o| o.kind.as_str()).collect::<Vec<_>>(), vec!["video", "gif"]);
+    let kinds: Vec<UploadKind> = f.up.calls.lock().unwrap().iter().map(|c| c.1).collect();
+    assert_eq!(kinds, vec![UploadKind::Video, UploadKind::Gif]);
+    assert_eq!(f.source.specs.lock().unwrap()[0], ClipSpec { frames: 16, fps: 12, high_quality: false });
+}
+
+#[test]
+fn a_boomerang_without_the_gif_option_is_a_single_mp4() {
+    let f = fx(vec![Behavior::Ok { bytes: 4000 }]);
+    let j = f.q.enqueue(&job(ClipKind::Boomerang)).unwrap();
+    f.q.tick().unwrap();
+    assert_eq!(f.q.get(j.id).unwrap().outputs.len(), 1);
+    assert_eq!(f.enc.calls().len(), 1);
+}
+
+#[test]
+fn high_quality_is_requested_from_the_source_for_gifs() {
+    let f = fx(vec![Behavior::Ok { bytes: 10 }]);
+    set(&f.db, |s| s.high_quality = true);
+    f.q.enqueue(&job(ClipKind::Gif)).unwrap();
+    f.q.tick().unwrap();
+    assert!(f.source.specs.lock().unwrap()[0].high_quality);
+}
+
+#[test]
+fn a_hung_encoder_is_killed_when_the_timeout_expires() {
+    let f = fx_with(vec![Behavior::Hang], FakeSource::new(), Some(Duration::from_millis(80)));
+    let j = f.q.enqueue(&job(ClipKind::Gif)).unwrap();
+    let started = Instant::now();
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Failed { job_id: j.id });
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let failed = f.q.get(j.id).unwrap();
+    assert_eq!(failed.state, JobState::Failed);
+    assert!(failed.last_error.unwrap().contains("timed out"));
+    assert_eq!(f.enc.kills.load(Ordering::SeqCst), 1, "ffmpeg was killed");
+    assert!(failed.outputs.is_empty() && f.up.calls.lock().unwrap().is_empty());
+    assert!(!f.dir.path().join("tmp").join(format!("job_{}", j.id)).exists());
+}
+
+#[test]
+fn a_hung_video_encoder_times_out_after_the_input_ends() {
+    let f = fx_with(vec![Behavior::Hang], FakeSource::new(), Some(Duration::from_millis(80)));
+    let j = f.q.enqueue(&job(ClipKind::Video)).unwrap();
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Failed { job_id: j.id });
+    assert!(f.q.get(j.id).unwrap().last_error.unwrap().contains("timed out"));
+    assert_eq!(f.enc.kills.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn cancelling_while_recording_stops_the_job_and_kills_ffmpeg() {
+    let f = fx_with(vec![Behavior::Ok { bytes: 10 }], FakeSource::blocking(), None);
+    let j = f.q.enqueue(&job(ClipKind::Video)).unwrap();
+    let q = f.q.clone();
+    let worker = std::thread::spawn(move || q.tick().unwrap());
+    let end = Instant::now() + Duration::from_secs(5);
+    while f.enc.frames_written.load(Ordering::SeqCst) == 0 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(f.q.get(j.id).unwrap().state, JobState::Encoding);
+    f.q.cancel(j.id).unwrap();
+    assert_eq!(worker.join().unwrap(), TickOutcome::Cancelled { job_id: j.id });
+    assert_eq!(f.q.get(j.id).unwrap().state, JobState::Cancelled);
+    assert_eq!(f.enc.kills.load(Ordering::SeqCst), 1);
+    assert!(f.q.get(j.id).unwrap().outputs.is_empty());
+    assert!(f.up.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn cancelling_while_encoding_a_gif_ends_the_ffmpeg_wait() {
+    let f = fx_with(vec![Behavior::Hang], FakeSource::new(), Some(Duration::from_secs(30)));
+    let j = f.q.enqueue(&job(ClipKind::Gif)).unwrap();
+    let q = f.q.clone();
+    let worker = std::thread::spawn(move || q.tick().unwrap());
+    let end = Instant::now() + Duration::from_secs(5);
+    while f.enc.calls().is_empty() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    f.q.cancel(j.id).unwrap();
+    assert_eq!(worker.join().unwrap(), TickOutcome::Cancelled { job_id: j.id });
+    assert_eq!(f.enc.kills.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_queued_job_cancels_immediately_and_is_never_run() {
+    let f = fx(vec![Behavior::Ok { bytes: 10 }]);
+    let j = f.q.enqueue(&job(ClipKind::Video)).unwrap();
+    assert_eq!(f.q.cancel(j.id).unwrap().state, JobState::Cancelled);
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Idle);
+    assert!(f.enc.calls().is_empty());
+    assert!(matches!(f.q.cancel(j.id), Err(MediaError::InvalidState { .. })), "already cancelled");
+    assert!(matches!(f.q.cancel(999), Err(MediaError::NotFound(999))));
+}
+
+#[test]
+fn jobs_run_oldest_first() {
+    let f = fx(vec![Behavior::Ok { bytes: 10 }]);
+    let a = f.q.enqueue(&job(ClipKind::Gif)).unwrap();
+    let b = f.q.enqueue(&job(ClipKind::Gif)).unwrap();
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Done { job_id: a.id });
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Done { job_id: b.id });
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Idle);
+    assert_eq!(f.q.list(10).unwrap().iter().map(|j| j.id).collect::<Vec<_>>(), vec![b.id, a.id], "newest first");
+}
+
+#[test]
+fn a_nearly_full_disk_refuses_to_record() {
+    let f = fx(vec![Behavior::Ok { bytes: 10 }]);
+    *f.disk.0.lock().unwrap() = Some(100 * 1024 * 1024);
+    let err = f.q.enqueue(&job(ClipKind::Video)).unwrap_err();
+    assert!(matches!(err, MediaError::LowDisk { free_mb: 100, needed_mb: 1024 }), "{err:?}");
+    assert!(f.q.list(10).unwrap().is_empty(), "nothing queued");
+    // The threshold is configurable.
+    set(&f.db, |s| s.min_free_mb = 50);
+    assert!(f.q.enqueue(&job(ClipKind::Video)).is_ok());
+    // Unknown free space never blocks the booth.
+    *f.disk.0.lock().unwrap() = None;
+    set(&f.db, |s| s.min_free_mb = 999_999);
+    assert!(f.q.enqueue(&job(ClipKind::Video)).is_ok());
+}
+
+#[test]
+fn video_length_must_be_between_3_and_30_seconds() {
+    let f = fx(vec![]);
+    for bad in [0, 2, 31, 600] {
+        assert!(matches!(f.q.enqueue(&NewMediaJob { seconds: Some(bad), ..job(ClipKind::Video) }), Err(MediaError::Invalid(_))), "{bad}");
+    }
+    for ok in [3, 30] {
+        assert!(f.q.enqueue(&NewMediaJob { seconds: Some(ok), ..job(ClipKind::Video) }).is_ok(), "{ok}");
+    }
+    assert!(f.q.enqueue(&NewMediaJob { seconds: Some(99), ..job(ClipKind::Gif) }).is_ok(), "the length only applies to videos");
+}
+
+#[test]
+fn startup_recovery_kills_orphan_ffmpeg_fails_stale_jobs_and_clears_scratch() {
+    let f = fx(vec![]);
+    for (state, pid) in [("encoding", Some(777i64)), ("encoding", None), ("queued", None), ("done", Some(5))] {
+        f.db.conn().execute("INSERT INTO media_jobs (kind, spec, state, pid) VALUES ('video', '{}', ?1, ?2)", rusqlite::params![state, pid]).unwrap();
+    }
+    let scratch = f.dir.path().join("tmp").join("job_1");
+    std::fs::create_dir_all(&scratch).unwrap();
+    std::fs::write(scratch.join("frame_0001.jpg"), b"x").unwrap();
+
+    assert_eq!(f.q.recover().unwrap(), 3);
+    assert_eq!(f.killer.0.lock().unwrap().as_slice(), &[777], "only the orphan with a pid is killed");
+    let states: Vec<(JobState, Option<String>)> = f.q.list(10).unwrap().into_iter().rev().map(|j| (j.state, j.last_error)).collect();
+    assert_eq!(states[0].0, JobState::Failed);
+    assert_eq!(states[0].1.as_deref(), Some("interrupted by a restart"));
+    assert_eq!(states[3].0, JobState::Done, "finished jobs are untouched");
+    assert!(!f.dir.path().join("tmp").exists(), "scratch removed");
+    assert_eq!(f.q.recover().unwrap(), 0, "idempotent");
+}
+
+#[test]
+fn an_encoder_crash_fails_the_job_with_its_message_and_cleans_up() {
+    let f = fx(vec![Behavior::Fail("Invalid argument".into())]);
+    let j = f.q.enqueue(&job(ClipKind::Gif)).unwrap();
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Failed { job_id: j.id });
+    let failed = f.q.get(j.id).unwrap();
+    assert!(failed.last_error.unwrap().contains("Invalid argument"));
+    assert!(failed.outputs.is_empty());
+    assert!(!f.dir.path().join("tmp").join(format!("job_{}", j.id)).exists());
+    let pid: Option<i64> = f.db.conn().query_row("SELECT pid FROM media_jobs WHERE id=?1", [j.id], |r| r.get(0)).unwrap();
+    assert_eq!(pid, None);
+}
+
+#[test]
+fn a_missing_ffmpeg_and_a_camera_failure_fail_the_job_with_a_clear_reason() {
+    let f = fx(vec![Behavior::SpawnFails]);
+    let j = f.q.enqueue(&job(ClipKind::Video)).unwrap();
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Failed { job_id: j.id });
+    assert!(f.q.get(j.id).unwrap().last_error.unwrap().contains("ffmpeg was not found"));
+
+    let f = fx_with(vec![Behavior::Ok { bytes: 1 }], FakeSource::failing("camera unplugged"), None);
+    let j = f.q.enqueue(&job(ClipKind::Gif)).unwrap();
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Failed { job_id: j.id });
+    assert!(f.q.get(j.id).unwrap().last_error.unwrap().contains("camera unplugged"));
+    assert!(f.enc.calls().is_empty(), "ffmpeg never started");
+}
+
+#[test]
+fn clips_without_an_event_are_kept_locally_and_not_uploaded() {
+    let f = fx(vec![Behavior::Ok { bytes: 10 }]);
+    let j = f.q.enqueue(&NewMediaJob { event_id: None, ..job(ClipKind::Gif) }).unwrap();
+    f.q.tick().unwrap();
+    let out = f.q.get(j.id).unwrap().outputs;
+    assert!(out[0].path.contains("no_event") && out[0].upload_id.is_none());
+    assert!(f.up.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_declined_upload_still_completes_the_job() {
+    let f = fx(vec![Behavior::Ok { bytes: 10 }]);
+    f.up.decline.store(true, Ordering::SeqCst);
+    let j = f.q.enqueue(&job(ClipKind::Gif)).unwrap();
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Done { job_id: j.id });
+    assert_eq!(f.q.get(j.id).unwrap().outputs[0].upload_id, None);
+}
+
+#[test]
+fn a_job_keeps_the_settings_it_was_queued_with() {
+    let f = fx(vec![Behavior::Ok { bytes: 10 }]);
+    let j = f.q.enqueue(&job(ClipKind::Video)).unwrap();
+    set(&f.db, |s| s.crf = 35);
+    f.q.tick().unwrap();
+    assert_eq!(arg_after(&f.enc.calls()[0].args, "-crf"), "23");
+    let _ = j;
+}
+
+#[test]
+fn retention_deletes_old_local_files_but_keeps_ones_still_waiting_to_upload() {
+    let f = fx(vec![Behavior::Ok { bytes: 10 }]);
+    set(&f.db, |s| s.retention_days = 7);
+    let a = f.q.enqueue(&job(ClipKind::Gif)).unwrap();
+    f.q.tick().unwrap();
+    let b = f.q.enqueue(&job(ClipKind::Gif)).unwrap();
+    f.q.tick().unwrap();
+    let path_a = f.q.get(a.id).unwrap().outputs[0].path.clone();
+    let path_b = f.q.get(b.id).unwrap().outputs[0].path.clone();
+    assert_eq!(f.q.purge_expired().unwrap(), 0, "nothing is old yet");
+
+    f.db.conn().execute("INSERT INTO uploads (file_path, state) VALUES (?1, 'uploading')", [&path_b]).unwrap();
+    f.clock.0.fetch_add(8 * 86_400_000, Ordering::SeqCst);
+    assert_eq!(f.q.purge_expired().unwrap(), 1);
+    assert!(!std::path::Path::new(&path_a).exists());
+    assert!(std::path::Path::new(&path_b).exists(), "still uploading");
+    assert!(f.q.get(a.id).unwrap().outputs.is_empty());
+
+    f.db.conn().execute("UPDATE uploads SET state='done'", []).unwrap();
+    assert_eq!(f.q.purge_expired().unwrap(), 1);
+    assert!(!std::path::Path::new(&path_b).exists());
+}
+
+#[test]
+fn retention_zero_keeps_everything() {
+    let f = fx(vec![Behavior::Ok { bytes: 10 }]);
+    let a = f.q.enqueue(&job(ClipKind::Gif)).unwrap();
+    f.q.tick().unwrap();
+    f.clock.0.fetch_add(4000 * 86_400_000, Ordering::SeqCst);
+    assert_eq!(f.q.purge_expired().unwrap(), 0);
+    assert_eq!(f.q.get(a.id).unwrap().outputs.len(), 1);
+}
+
+#[test]
+fn the_worker_thread_drains_the_queue_and_stops_on_drop() {
+    let f = fx(vec![Behavior::Ok { bytes: 10 }]);
+    let worker = MediaWorker::spawn(f.q.clone());
+    let j = f.q.enqueue(&job(ClipKind::Gif)).unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    while f.q.get(j.id).unwrap().state != JobState::Done && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(f.q.get(j.id).unwrap().state, JobState::Done);
+    drop(worker);
+}
+
+/// Real ffmpeg on synthetic frames. Run on demand: `cargo test -j 2 -- --ignored media_real`.
+#[test]
+#[ignore = "needs ffmpeg on PATH"]
+fn media_real() {
+    use crate::media::locate::locate_system;
+    use crate::media::process::FfmpegEncoder;
+    use crate::printing::queue::SystemClock;
+
+    let found = locate_system(None).expect("ffmpeg must be on PATH for this test");
+    let exe = found.path.clone();
+    let resolver: crate::media::process::FfmpegResolver = Arc::new(move || Some(exe.clone()));
+    let db = Db::open_in_memory().unwrap();
+    db.conn().execute("INSERT INTO events (name, layout_id) VALUES ('Real', 'l')", []).unwrap();
+    set(&db, |s| {
+        s.gif_seconds = 1;
+        s.boomerang_also_gif = true;
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let q = MediaQueue::new(
+        db.clone(),
+        Arc::new(FfmpegEncoder::new(resolver)),
+        FakeSource::new(),
+        Arc::new(FakeUploader::with_db(db.clone())),
+        FakeDisk::with_free(500 * 1024 * 1024 * 1024),
+        Arc::new(FakeKiller::default()),
+        Arc::new(SystemClock),
+        MediaConfig::new(dir.path().to_path_buf()),
+    );
+
+    let mut new_video = job(ClipKind::Video);
+    new_video.seconds = Some(3);
+    for (nj, min_outputs) in [(new_video, 1), (job(ClipKind::Gif), 1), (job(ClipKind::Boomerang), 2)] {
+        let queued = q.enqueue(&nj).unwrap();
+        let outcome = q.tick().unwrap();
+        let done = q.get(queued.id).unwrap();
+        assert_eq!(outcome, TickOutcome::Done { job_id: queued.id }, "{:?} failed: {:?}", nj.kind, done.last_error);
+        assert!(done.outputs.len() >= min_outputs, "{:?}: {:?}", nj.kind, done.outputs);
+        for o in &done.outputs {
+            let len = std::fs::metadata(&o.path).unwrap_or_else(|e| panic!("{}: {e}", o.path)).len();
+            assert!(len > 0, "{} is empty", o.path);
+            eprintln!("media_real: {:?} -> {} ({} bytes, {}x{})", nj.kind, o.path, len, o.width, o.height);
+        }
+    }
+}

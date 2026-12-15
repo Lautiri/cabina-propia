@@ -12,6 +12,7 @@ pub mod camera;
 pub mod compositor;
 pub mod design;
 pub mod events;
+pub mod media;
 pub mod print;
 pub mod settings;
 pub mod trigger;

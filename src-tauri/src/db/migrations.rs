@@ -179,6 +179,46 @@ CREATE INDEX idx_uploads_event_state ON uploads(event_id, state);
 ALTER TABLE events ADD COLUMN drive_folder_url TEXT;
 -- Stable remote key sent as `eventId` so the call is idempotent across retries (and unique across booths).
 ALTER TABLE events ADD COLUMN drive_event_key TEXT;
+"#,
+// Video / GIF / boomerang clips. `media_jobs` is the persistent encode queue (times are unix ms; `pid` is the
+// running ffmpeg, kept so a crash can kill the orphan); `media` registers the finished files.
+r#"
+CREATE TABLE media_jobs (
+    id          INTEGER PRIMARY KEY,
+    event_id    INTEGER REFERENCES events(id) ON DELETE SET NULL,
+    session_id  INTEGER,
+    kind        TEXT NOT NULL CHECK (kind IN ('video', 'gif', 'boomerang')),
+    spec        TEXT NOT NULL,
+    state       TEXT NOT NULL DEFAULT 'queued',
+    phase       TEXT,
+    progress    INTEGER NOT NULL DEFAULT 0,
+    pid         INTEGER,
+    last_error  TEXT,
+    enqueued_at INTEGER NOT NULL DEFAULT 0,
+    started_at  INTEGER,
+    finished_at INTEGER,
+    encode_ms   INTEGER,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_media_jobs_state ON media_jobs(state, id);
+CREATE INDEX idx_media_jobs_event_kind ON media_jobs(event_id, kind);
+
+CREATE TABLE media (
+    id          INTEGER PRIMARY KEY,
+    event_id    INTEGER REFERENCES events(id) ON DELETE SET NULL,
+    job_id      INTEGER REFERENCES media_jobs(id) ON DELETE SET NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('video', 'gif')),
+    path        TEXT NOT NULL,
+    width       INTEGER NOT NULL DEFAULT 0,
+    height      INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    size        INTEGER NOT NULL DEFAULT 0,
+    upload_id   INTEGER REFERENCES uploads(id) ON DELETE SET NULL,
+    created_at  INTEGER NOT NULL
+);
+CREATE INDEX idx_media_job ON media(job_id);
+CREATE INDEX idx_media_event ON media(event_id, created_at);
 "#];
 
 pub fn schema_version(conn: &Connection) -> Result<u32, DbError> {
@@ -251,6 +291,18 @@ mod tests {
             conn.prepare(&format!("SELECT {col} FROM uploads")).unwrap();
         }
         conn.prepare("SELECT drive_folder_url, drive_event_key FROM events").unwrap();
+    }
+
+    #[test]
+    fn media_tables_exist_and_keep_old_data() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        run_migrations_to(&mut conn, 6).unwrap();
+        conn.execute("INSERT INTO events (name) VALUES ('old')", []).unwrap();
+        run_migrations(&mut conn).unwrap();
+        conn.prepare("SELECT id, event_id, session_id, kind, spec, state, phase, progress, pid, last_error, encode_ms FROM media_jobs").unwrap();
+        conn.prepare("SELECT id, event_id, job_id, kind, path, width, height, duration_ms, size, upload_id, created_at FROM media").unwrap();
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM events"), 1);
+        assert!(conn.execute("INSERT INTO media_jobs (kind, spec) VALUES ('mp3', '{}')", []).is_err(), "kind is constrained");
     }
 
     #[test]

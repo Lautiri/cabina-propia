@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::booth::mirror::AppMode;
 use crate::booth::settings::{BoothSettings, ValidationIssue, MAX_TEXT_CHARS};
+use crate::media::settings::{MAX_VIDEO_SECONDS, MIN_VIDEO_SECONDS};
+use crate::media::Experience;
 
 pub const MAX_NAME_CHARS: usize = 80;
 pub const MAX_LIMIT: u32 = 1_000_000;
@@ -48,6 +50,9 @@ pub struct Branding {
 pub struct EventOverrides {
     /// Guest experience for this event; `None` uses the global default.
     pub mode: Option<AppMode>,
+    /// What guests take home (strip, video, gif, boomerang); `None` uses the global default.
+    pub experience: Option<Experience>,
+    pub video_seconds: Option<u32>,
     pub shots_per_session: Option<u32>,
     pub countdown_seconds: Option<u32>,
     pub copies: Option<u32>,
@@ -83,7 +88,8 @@ impl EventOverrides {
         UploadPolicy {
             strips: self.upload.strips.unwrap_or(true),
             raw_photos: self.upload.raw_photos.unwrap_or(false),
-            media: self.upload.media.unwrap_or(false),
+            // Clips are the product of a clip event, so they are delivered unless the operator opts out.
+            media: self.upload.media.unwrap_or(self.experience.is_some_and(|e| e != Experience::Strip)),
         }
     }
 }
@@ -192,6 +198,9 @@ impl EventInput {
         if o.copies.is_some_and(|v| !(1..=10).contains(&v)) {
             bad("copies", "must be between 1 and 10");
         }
+        if o.video_seconds.is_some_and(|v| !(MIN_VIDEO_SECONDS..=MAX_VIDEO_SECONDS).contains(&v)) {
+            bad("videoSeconds", "must be between 3 and 30");
+        }
         for (field, value) in [("welcomeText", &o.welcome_text), ("thanksText", &o.thanks_text), ("phoneText", &o.phone_text), ("brandingTitle", &o.branding.title)] {
             if value.as_deref().is_some_and(|t| chars(t) > MAX_TEXT_CHARS) {
                 bad(field, "too long");
@@ -237,6 +246,12 @@ pub fn effective_settings(global: &BoothSettings, event: Option<&Event>) -> Effe
     }
     if let Some(v) = o.mode {
         s.mode = v;
+    }
+    if let Some(v) = o.experience {
+        s.experience = v;
+    }
+    if let Some(v) = o.video_seconds {
+        s.video_seconds = v;
     }
     if let Some(v) = o.shots_per_session {
         s.shots_per_session = v;
@@ -306,6 +321,32 @@ mod tests {
         // Old stored overrides (no "upload" key) keep working.
         let old: EventOverrides = serde_json::from_str(r#"{"copies":2}"#).unwrap();
         assert!(old.upload_policy().strips);
+    }
+
+    #[test]
+    fn the_event_experience_and_video_length_override_the_global_ones() {
+        let g = BoothSettings { experience: Experience::Strip, video_seconds: 10, ..Default::default() };
+        let o = EventOverrides { experience: Some(Experience::Video), video_seconds: Some(20), ..Default::default() };
+        let e = effective_settings(&g, Some(&event(o, "10X15-1")));
+        assert_eq!((e.settings.experience, e.settings.video_seconds), (Experience::Video, 20));
+        let e = effective_settings(&g, Some(&event(EventOverrides::default(), "10X15-1")));
+        assert_eq!((e.settings.experience, e.settings.video_seconds), (Experience::Strip, 10));
+    }
+
+    #[test]
+    fn clip_events_upload_media_by_default_unless_opted_out() {
+        let clip = EventOverrides { experience: Some(Experience::Gif), ..Default::default() };
+        assert!(clip.upload_policy().media);
+        let off: EventOverrides = serde_json::from_str(r#"{"experience":"video","upload":{"media":false}}"#).unwrap();
+        assert!(!off.upload_policy().media);
+        let strip = EventOverrides { experience: Some(Experience::Strip), ..Default::default() };
+        assert!(!strip.upload_policy().media);
+    }
+
+    #[test]
+    fn rejects_out_of_range_video_length() {
+        let i = EventInput { overrides: EventOverrides { video_seconds: Some(2), ..Default::default() }, ..input() };
+        assert_eq!(fields(&i), vec!["videoSeconds"]);
     }
 
     #[test]

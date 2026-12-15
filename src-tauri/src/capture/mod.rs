@@ -1,6 +1,7 @@
 //! Native camera capture. Hardware access is isolated behind [`CameraSource`]
 //! so the orchestrator ([`service::CaptureService`]) is testable with [`fake::FakeCamera`].
 
+pub mod clip;
 pub mod fake;
 pub mod imaging;
 #[cfg(windows)]

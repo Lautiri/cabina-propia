@@ -59,6 +59,14 @@ pub struct Stats {
     pub uploads_pending: u32,
     #[serde(default)]
     pub uploads_failed: u32,
+    /// Finished clips by kind (`video`, `gif`, `boomerang`).
+    #[serde(default)]
+    pub clips_by_kind: BTreeMap<String, u32>,
+    #[serde(default)]
+    pub clips_failed: u32,
+    /// Average encode time of finished clips, in milliseconds.
+    #[serde(default)]
+    pub clip_avg_encode_ms: Option<f64>,
     /// Average duration of completed sessions.
     pub avg_session_seconds: Option<f64>,
     /// Sessions started per local hour of day (24 entries).
@@ -117,6 +125,14 @@ pub(crate) fn uploads_sql(scope: Scope) -> String {
     )
 }
 
+pub(crate) fn clips_sql(scope: Scope) -> String {
+    format!("SELECT kind, COUNT(*), AVG(encode_ms) FROM media_jobs {} GROUP BY kind", scope.filter("state = 'done'"))
+}
+
+pub(crate) fn clips_failed_sql(scope: Scope) -> String {
+    format!("SELECT COUNT(*) FROM media_jobs {}", scope.filter("state = 'failed'"))
+}
+
 pub(crate) fn captures_sql(scope: Scope) -> String {
     format!("SELECT COUNT(*) FROM captures {}", scope.filter(""))
 }
@@ -169,6 +185,24 @@ pub fn compute(conn: &Connection, scope: Scope, tz_offset_minutes: i32, paper_ro
     }
     let (uploads_done, uploads_pending, uploads_failed): (u32, u32, u32) =
         conn.query_row(&uploads_sql(scope), params![ev], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let mut clips_by_kind = BTreeMap::new();
+    let (mut encode_sum, mut encode_n) = (0.0f64, 0u32);
+    {
+        let mut stmt = conn.prepare(&clips_sql(scope))?;
+        let rows = stmt.query_map(params![ev], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, Option<f64>>(2)?)))?;
+        for row in rows {
+            let (kind, n, avg) = row?;
+            if let Some(avg) = avg {
+                encode_sum += avg * f64::from(n);
+                encode_n += n;
+            }
+            clips_by_kind.insert(kind, n);
+        }
+    }
+    let clips_failed: u32 = conn.query_row(&clips_failed_sql(scope), params![ev], |r| r.get(0))?;
+    if clips_failed > 0 {
+        errors_by_kind.insert("media".into(), clips_failed);
+    }
     let captures_total: u32 = conn.query_row(&captures_sql(scope), params![ev], |r| r.get(0))?;
 
     let (paper_rolls_used, paper_rolls_needed) = if paper_roll_size == 0 {
@@ -193,6 +227,9 @@ pub fn compute(conn: &Connection, scope: Scope, tz_offset_minutes: i32, paper_ro
         uploads_done,
         uploads_pending,
         uploads_failed,
+        clips_by_kind,
+        clips_failed,
+        clip_avg_encode_ms: (encode_n > 0).then(|| encode_sum / f64::from(encode_n)),
         avg_session_seconds: avg,
         hourly,
         peak_hour,
@@ -267,6 +304,41 @@ mod tests {
 
     fn upload(db: &Db, event: Option<i64>, state: &str) {
         db.conn().execute("INSERT INTO uploads (event_id, state) VALUES (?1, ?2)", params![event, state]).unwrap();
+    }
+
+    fn clip_job(db: &Db, event: Option<i64>, kind: &str, state: &str, encode_ms: Option<i64>) {
+        db.conn()
+            .execute("INSERT INTO media_jobs (event_id, kind, spec, state, encode_ms) VALUES (?1, ?2, '{}', ?3, ?4)", params![event, kind, state, encode_ms])
+            .unwrap();
+    }
+
+    #[test]
+    fn clips_are_counted_by_kind_with_encode_time_and_failures() {
+        let db = seeded();
+        for (e, k, st, ms) in [
+            (Some(1), "video", "done", Some(4000)),
+            (Some(1), "video", "done", Some(2000)),
+            (Some(1), "gif", "done", Some(900)),
+            (Some(1), "boomerang", "done", None),
+            (Some(1), "video", "failed", Some(100)),
+            (Some(1), "gif", "cancelled", None),
+            (Some(1), "gif", "queued", None),
+            (Some(2), "video", "done", Some(10_000)),
+            (None, "gif", "failed", None),
+        ] {
+            clip_job(&db, e, k, st, ms);
+        }
+        let s = ev1(&db);
+        assert_eq!(s.clips_by_kind.get("video"), Some(&2));
+        assert_eq!(s.clips_by_kind.get("gif"), Some(&1));
+        assert_eq!(s.clips_by_kind.get("boomerang"), Some(&1));
+        assert_eq!(s.clips_failed, 1);
+        assert_eq!(s.errors_by_kind.get("media"), Some(&1));
+        assert_eq!(s.clip_avg_encode_ms, Some(2300.0), "(4000+2000+900)/3, jobs without a timing are skipped");
+        let g = compute(&db.conn(), Scope::Global, 0, 700).unwrap();
+        assert_eq!((g.clips_by_kind.get("video"), g.clips_failed), (Some(&3), 2));
+        let empty = compute(&Db::open_in_memory().unwrap().conn(), Scope::Global, 0, 700).unwrap();
+        assert!(empty.clips_by_kind.is_empty() && empty.clip_avg_encode_ms.is_none());
     }
 
     #[test]

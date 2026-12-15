@@ -11,6 +11,9 @@ use crate::design_api::http::HttpOptions;
 use crate::design_api::secret::SecretStore;
 use crate::design_api::service::{DesignService, HttpProvider};
 use crate::events::service::EventService;
+use crate::media::process::{FfmpegEncoder, SystemDisk, SystemKiller};
+use crate::media::queue::{MediaConfig, MediaQueue, MediaWorker};
+use crate::media::source::{CaptureClipSource, QueueUploader};
 use crate::printing::queue::{PrintQueue, PrintWorker, QueueConfig, SystemClock};
 use crate::printing::PrinterBackend;
 use crate::uploads::http::{HttpOptions as UploadHttpOptions, HttpUploadProvider};
@@ -33,9 +36,11 @@ pub struct AppState {
     pub secrets: Arc<dyn SecretStore>,
     pub uploads: Arc<UploadQueue>,
     pub triggers: Arc<TriggerService>,
+    pub media: Arc<MediaQueue>,
     printing_backend: Arc<dyn PrinterBackend>,
     _print_worker: PrintWorker,
     _upload_worker: UploadWorker,
+    _media_worker: MediaWorker,
 }
 
 impl AppState {
@@ -47,6 +52,7 @@ impl AppState {
         compositions_dir: PathBuf,
         layouts_dir: PathBuf,
         design_cache_dir: PathBuf,
+        media_dir: PathBuf,
         secrets: Arc<dyn SecretStore>,
     ) -> Self {
         let capture = Arc::new(CaptureService::new(factory, db.clone(), captures_dir));
@@ -77,7 +83,31 @@ impl AppState {
         }
         let _upload_worker = UploadWorker::spawn(uploads.clone());
         let triggers = Arc::new(TriggerService::new(capture.clone(), Arc::new(SystemSerialOpener)));
-        Self { db, capture, compositions, layouts_dir: Some(layouts_dir), printing, events, design, secrets, uploads, triggers, printing_backend: printer_backend, _print_worker, _upload_worker }
+        // ffmpeg is resolved on every spawn, so the operator can fix the path in settings without a restart.
+        let resolver_db = db.clone();
+        let encoder = Arc::new(FfmpegEncoder::new(Arc::new(move || {
+            let setting = crate::media::settings::load(&resolver_db).ffmpeg_path;
+            crate::media::locate::locate_system(Some(setting.as_str())).map(|l| l.path)
+        })));
+        let media = Arc::new(MediaQueue::new(
+            db.clone(),
+            encoder,
+            Arc::new(CaptureClipSource(capture.clone())),
+            Arc::new(QueueUploader(uploads.clone())),
+            Arc::new(SystemDisk),
+            Arc::new(SystemKiller),
+            Arc::new(SystemClock),
+            MediaConfig::new(media_dir),
+        ));
+        // Jobs interrupted by a crash can never finish: kill orphan ffmpeg processes and clear scratch files.
+        if let Err(e) = media.recover() {
+            eprintln!("media queue recovery failed: {e}");
+        }
+        if let Err(e) = media.purge_expired() {
+            eprintln!("media retention sweep failed: {e}");
+        }
+        let _media_worker = MediaWorker::spawn(media.clone());
+        Self { db, capture, compositions, layouts_dir: Some(layouts_dir), printing, events, design, secrets, uploads, triggers, media, printing_backend: printer_backend, _print_worker, _upload_worker, _media_worker }
     }
 }
 

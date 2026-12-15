@@ -5,6 +5,7 @@ pub mod compositor;
 pub mod db;
 pub mod design_api;
 pub mod events;
+pub mod media;
 pub mod printing;
 pub mod state;
 pub mod trigger;
@@ -45,6 +46,7 @@ pub fn run() {
                 data_dir.join("compositions"),
                 data_dir.join("layouts"),
                 data_dir.join("design_cache"),
+                data_dir.join("media"),
                 design_api::secret::default_secret_store(),
             ));
             Ok(())
@@ -109,6 +111,16 @@ pub fn run() {
             commands::uploads::retry_upload,
             commands::uploads::retry_uploads_now,
             commands::uploads::get_share_status,
+            commands::media::get_media_settings,
+            commands::media::save_media_settings,
+            commands::media::media_diagnostics,
+            commands::media::start_media_job,
+            commands::media::cancel_media_job,
+            commands::media::get_media_job,
+            commands::media::list_media_jobs,
+            commands::media::subscribe_media_events,
+            commands::media::read_media_file,
+            commands::media::get_media_share,
             commands::trigger::start_triggers,
             commands::trigger::stop_triggers,
             commands::trigger::trigger_key,

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
+use super::clip::{ClipSink, ClipSpec, ClipStats, Recorder, RecorderSlot};
 use super::imaging::{encode_jpeg, preview_jpeg};
 use super::{CameraSource, CaptureError, CaptureResult, DeviceInfo, Frame, Resolution};
 use crate::db::Db;
@@ -74,6 +75,7 @@ struct PreviewHandle {
 
 pub struct CaptureService {
     tap: TapSlot,
+    recorder: RecorderSlot,
     factory: CameraFactory,
     db: Db,
     dir: PathBuf,
@@ -83,7 +85,7 @@ pub struct CaptureService {
 
 impl CaptureService {
     pub fn new(factory: CameraFactory, db: Db, captures_dir: PathBuf) -> Self {
-        Self { tap: TapSlot::default(), factory, db, dir: captures_dir, preview: Mutex::new(None), seq: AtomicU64::new(0) }
+        Self { tap: TapSlot::default(), recorder: RecorderSlot::default(), factory, db, dir: captures_dir, preview: Mutex::new(None), seq: AtomicU64::new(0) }
     }
 
     pub fn list_cameras(&self) -> CaptureResult<Vec<DeviceInfo>> {
@@ -106,6 +108,7 @@ impl CaptureService {
             options,
             sink,
             tap: self.tap.clone(),
+            recorder: self.recorder.clone(),
             commands: command_rx,
             in_flight: in_flight.clone(),
             finished: finished.clone(),
@@ -194,6 +197,59 @@ impl CaptureService {
         })
     }
 
+    /// Records a clip from the frames the camera owner already produces; the device is never opened twice.
+    /// Preview-rate clips tap the running preview stream (which must be running); `high_quality` clips grab
+    /// still-resolution frames through the same owner. Blocks until the clip is complete, `cancel` is set,
+    /// or the preview stops.
+    pub fn record_clip(&self, spec: &ClipSpec, sink: Arc<dyn ClipSink>, cancel: &Arc<AtomicBool>) -> CaptureResult<ClipStats> {
+        spec.validate()?;
+        if spec.high_quality {
+            return self.record_stills(spec, sink, cancel);
+        }
+        if !self.is_previewing() {
+            return Err(CaptureError::PreviewStopped);
+        }
+        let (tx, rx) = mpsc::channel();
+        {
+            let mut slot = self.recorder.lock().unwrap_or_else(|p| p.into_inner());
+            if slot.is_some() {
+                return Err(CaptureError::InvalidArgument("a clip is already being recorded".into()));
+            }
+            *slot = Some(Recorder::new(spec, sink, cancel.clone(), tx));
+        }
+        // Generous bound: the clip's own length plus slack for a slow camera. Never hangs the worker forever.
+        let limit = spec.interval() * spec.frames + Duration::from_secs(15);
+        let result = rx.recv_timeout(limit);
+        // A timeout leaves the recorder installed; always clear it.
+        self.recorder.lock().unwrap_or_else(|p| p.into_inner()).take();
+        match result {
+            Ok(r) => r,
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(CaptureError::Camera("clip recording timed out".into())),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(CaptureError::PreviewStopped),
+        }
+    }
+
+    fn record_stills(&self, spec: &ClipSpec, sink: Arc<dyn ClipSink>, cancel: &Arc<AtomicBool>) -> CaptureResult<ClipStats> {
+        let (frames, interval) = (spec.frames, spec.interval());
+        let cancel = cancel.clone();
+        self.with_grabber(None, move |grab| {
+            let start = Instant::now();
+            let mut stats = ClipStats { frames: 0, width: 0, height: 0 };
+            for i in 0..frames {
+                if cancel.load(Ordering::SeqCst) {
+                    break;
+                }
+                if let Some(wait) = (start + interval * i).checked_duration_since(Instant::now()) {
+                    std::thread::sleep(wait);
+                }
+                let frame = grab()?;
+                sink.push(&frame).map_err(|e| CaptureError::Camera(format!("clip sink failed: {e}")))?;
+                stats = ClipStats { frames: stats.frames + 1, width: frame.width, height: frame.height };
+            }
+            Ok(stats)
+        })
+    }
+
     fn with_grabber<R: Send>(
         &self,
         device_id: Option<&str>,
@@ -277,6 +333,7 @@ struct Worker {
     options: PreviewOptions,
     sink: Arc<dyn PreviewSink>,
     tap: TapSlot,
+    recorder: RecorderSlot,
     commands: Receiver<Command>,
     in_flight: Arc<AtomicUsize>,
     finished: Arc<AtomicBool>,
@@ -293,8 +350,20 @@ impl Worker {
         }
         let _ = ready.send(Ok(()));
         self.stream(camera.as_mut());
+        // A clip still waiting on this camera can never complete: dropping its sender wakes the caller.
+        self.recorder.lock().unwrap_or_else(|p| p.into_inner()).take();
         camera.close();
         self.finished.store(true, Ordering::SeqCst);
+    }
+
+    fn feed_recorder(&self, frame: &Frame) {
+        let mut slot = self.recorder.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(rec) = slot.as_mut() else { return };
+        if let Some(result) = rec.on_frame(frame, Instant::now()) {
+            if let Some(done) = slot.take() {
+                let _ = done.done.send(result);
+            }
+        }
     }
 
     fn stream(&self, camera: &mut dyn CameraSource) {
@@ -327,6 +396,7 @@ impl Worker {
             if let Some(tap) = tap {
                 tap.on_frame(&frame);
             }
+            self.feed_recorder(&frame);
             if self.in_flight.load(Ordering::SeqCst) >= MAX_IN_FLIGHT {
                 if last_sent.elapsed() < ACK_TIMEOUT {
                     continue; // UI is behind: drop this frame before spending CPU on it.

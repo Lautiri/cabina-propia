@@ -262,3 +262,102 @@ fn frame_tap_sees_frames_without_opening_the_camera_again() {
     assert!(tap.0.load(Ordering::SeqCst) <= seen + 1, "removing the tap while previewing stops delivery");
     svc.stop_preview();
 }
+
+// ---- clip recording -----------------------------------------------------------------------------------
+
+use crate::capture::clip::{ClipSink, ClipSpec};
+
+#[derive(Default)]
+struct ClipCollect(Mutex<Vec<(u32, u32)>>);
+
+impl ClipSink for ClipCollect {
+    fn push(&self, frame: &crate::capture::Frame) -> Result<(), String> {
+        self.0.lock().unwrap().push((frame.width, frame.height));
+        Ok(())
+    }
+}
+
+fn start(svc: &Arc<CaptureService>) {
+    svc.start_preview(opts(false), Arc::new(CollectSink::default())).unwrap();
+}
+
+#[test]
+fn record_clip_taps_the_preview_stream_without_reopening_the_camera() {
+    let (svc, state, _dir, _db) = setup((1920, 1080));
+    start(&svc);
+    let sink = Arc::new(ClipCollect::default());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let stats = svc.record_clip(&ClipSpec { frames: 4, fps: 20, high_quality: false }, sink.clone(), &cancel).unwrap();
+    assert_eq!((stats.frames, stats.width, stats.height), (4, 1280, 720), "preview-resolution frames");
+    assert_eq!(sink.0.lock().unwrap().len(), 4);
+    assert_eq!(state.opens.load(Ordering::SeqCst), 1, "a single camera owner");
+    assert!(svc.is_previewing(), "recording leaves the preview running");
+    svc.stop_preview();
+}
+
+#[test]
+fn high_quality_clips_use_still_resolution_through_the_same_owner() {
+    let (svc, state, _dir, _db) = setup((1920, 1080));
+    start(&svc);
+    let sink = Arc::new(ClipCollect::default());
+    let stats = svc.record_clip(&ClipSpec { frames: 3, fps: 50, high_quality: true }, sink.clone(), &Arc::new(AtomicBool::new(false))).unwrap();
+    assert_eq!((stats.frames, stats.width, stats.height), (3, 1920, 1080));
+    assert_eq!(state.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(state.stills.load(Ordering::SeqCst), 3);
+    svc.stop_preview();
+}
+
+#[test]
+fn a_preview_rate_clip_needs_the_preview_running() {
+    let (svc, _state, _dir, _db) = setup((640, 480));
+    let sink = Arc::new(ClipCollect::default());
+    let err = svc.record_clip(&ClipSpec { frames: 2, fps: 10, high_quality: false }, sink, &Arc::new(AtomicBool::new(false))).unwrap_err();
+    assert!(matches!(err, CaptureError::PreviewStopped), "{err:?}");
+    let err = svc.record_clip(&ClipSpec { frames: 0, fps: 10, high_quality: false }, Arc::new(ClipCollect::default()), &Arc::new(AtomicBool::new(false))).unwrap_err();
+    assert!(matches!(err, CaptureError::InvalidArgument(_)));
+}
+
+#[test]
+fn cancelling_a_clip_returns_the_frames_gathered_so_far() {
+    let (svc, _state, _dir, _db) = setup((640, 480));
+    start(&svc);
+    let sink = Arc::new(ClipCollect::default());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = cancel.clone();
+    let canceller = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        flag.store(true, Ordering::SeqCst);
+    });
+    let started = Instant::now();
+    let stats = svc.record_clip(&ClipSpec { frames: 200, fps: 20, high_quality: false }, sink, &cancel).unwrap();
+    canceller.join().unwrap();
+    assert!(stats.frames < 200 && started.elapsed() < Duration::from_secs(3));
+    svc.stop_preview();
+}
+
+#[test]
+fn stopping_the_preview_mid_clip_fails_the_recording_instead_of_hanging() {
+    let (svc, _state, _dir, _db) = setup((640, 480));
+    start(&svc);
+    let s2 = svc.clone();
+    let stopper = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        s2.stop_preview();
+    });
+    let res = svc.record_clip(&ClipSpec { frames: 400, fps: 20, high_quality: false }, Arc::new(ClipCollect::default()), &Arc::new(AtomicBool::new(false)));
+    stopper.join().unwrap();
+    assert!(matches!(res, Err(CaptureError::PreviewStopped)), "{res:?}");
+}
+
+#[test]
+fn only_one_clip_can_record_at_a_time() {
+    let (svc, _state, _dir, _db) = setup((640, 480));
+    start(&svc);
+    let s2 = svc.clone();
+    let first = std::thread::spawn(move || s2.record_clip(&ClipSpec { frames: 6, fps: 20, high_quality: false }, Arc::new(ClipCollect::default()), &Arc::new(AtomicBool::new(false))));
+    assert!(wait_for(|| svc.recorder.lock().unwrap().is_some(), 1000));
+    let second = svc.record_clip(&ClipSpec { frames: 2, fps: 20, high_quality: false }, Arc::new(ClipCollect::default()), &Arc::new(AtomicBool::new(false)));
+    assert!(matches!(second, Err(CaptureError::InvalidArgument(_))));
+    assert!(first.join().unwrap().is_ok());
+    svc.stop_preview();
+}

@@ -389,6 +389,16 @@ impl UploadQueue {
         self.enqueue(&new).map(Some)
     }
 
+    /// Enqueues a finished video / GIF when the event's policy wants media. `Ok(None)` = not wanted.
+    pub fn auto_enqueue_media(&self, event_id: i64, kind: UploadKind, path: &str) -> Result<Option<EnqueueResult>, QueueError> {
+        let Ok(ev) = self.events.get(event_id) else { return Ok(None) };
+        if !ev.overrides.upload_policy().media || !self.configured() {
+            return Ok(None);
+        }
+        let new = NewUpload { event_id, kind, file_path: path.to_string(), composition_id: None, capture_id: None };
+        self.enqueue(&new).map(Some)
+    }
+
     // ---- reads -----------------------------------------------------------------------------------
 
     pub fn get(&self, id: i64) -> Result<UploadJob, QueueError> {
@@ -435,6 +445,19 @@ impl UploadQueue {
                 [composition_id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
+            .optional()?;
+        Ok(row.map(|(state, share_url)| {
+            let qr_svg = share_url.as_deref().and_then(|u| share_qr_svg(u).ok());
+            ShareStatus { state: JobState::parse(&state), share_url, qr_svg }
+        }))
+    }
+
+    /// Share link (and QR) of one upload, for clips that have no composition.
+    pub fn share_status_of_upload(&self, upload_id: i64) -> Result<Option<ShareStatus>, QueueError> {
+        let row: Option<(String, Option<String>)> = self
+            .db
+            .conn()
+            .query_row("SELECT state, share_url FROM uploads WHERE id=?1 AND state != 'cancelled'", [upload_id], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
         Ok(row.map(|(state, share_url)| {
             let qr_svg = share_url.as_deref().and_then(|u| share_qr_svg(u).ok());
