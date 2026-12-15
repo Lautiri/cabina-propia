@@ -71,6 +71,19 @@ CREATE TABLE compositions (
     updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX idx_compositions_event ON compositions(event_id);
+"#,
+// Print queue: print_jobs now references compositions and carries retry bookkeeping.
+// Times used for scheduling are unix milliseconds so the worker clock is injectable.
+r#"
+ALTER TABLE print_jobs RENAME COLUMN status TO state;
+ALTER TABLE print_jobs RENAME COLUMN error TO last_error;
+ALTER TABLE print_jobs ADD COLUMN composition_id INTEGER REFERENCES compositions(id) ON DELETE SET NULL;
+ALTER TABLE print_jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE print_jobs ADD COLUMN next_attempt_at INTEGER;
+ALTER TABLE print_jobs ADD COLUMN enqueued_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE print_jobs ADD COLUMN finished_at TEXT;
+UPDATE print_jobs SET state = 'queued' WHERE state = 'pending';
+CREATE INDEX idx_print_jobs_composition ON print_jobs(composition_id);
 "#];
 
 pub fn schema_version(conn: &Connection) -> Result<u32, DbError> {

@@ -95,6 +95,22 @@ mod tests {
     }
 
     #[test]
+    fn print_jobs_has_queue_columns() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        run_migrations(&mut conn).unwrap();
+        let cols: Vec<String> = conn
+            .prepare("PRAGMA table_info(print_jobs)")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .map(|c| c.unwrap())
+            .collect();
+        for c in ["composition_id", "printer", "copies", "state", "attempts", "last_error", "next_attempt_at", "enqueued_at", "finished_at"] {
+            assert!(cols.contains(&c.to_string()), "missing column {c}");
+        }
+    }
+
+    #[test]
     fn capture_requires_existing_event_when_set() {
         let db = Db::open_in_memory().unwrap();
         let conn = db.conn();
