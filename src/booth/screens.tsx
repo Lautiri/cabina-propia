@@ -4,6 +4,8 @@ import type { TFunction } from "../lib/booth/i18n";
 import type { BoothState } from "../lib/booth/machine";
 import type { EffectiveSettings } from "../lib/booth/events";
 import type { QrState } from "../lib/booth/shareQr";
+import ClipPlayer from "./ClipPlayer";
+import ProgressRing from "./ProgressRing";
 import type { Send } from "./useBooth";
 
 interface ScreenProps {
@@ -149,6 +151,55 @@ export function SelectScreen({ state, t, send }: ScreenProps) {
   );
 }
 
+/** Seconds left in a video recording; other clips have a fixed short length, so the ring alone is shown. */
+function recordingLabel(state: BoothState): string | undefined {
+  if (state.config.experience !== "video") return undefined;
+  return String(Math.max(0, Math.ceil(state.config.videoSeconds * (1 - state.clipProgress / 100))));
+}
+
+export function RecordingScreen({ state, t }: ScreenProps) {
+  return (
+    <div className="screen screen-recording" role="status" aria-live="polite">
+      <span className="shot-label rec-label">
+        <span className="rec-dot" aria-hidden="true" />
+        {t("recording")}
+      </span>
+      <ProgressRing percent={state.clipProgress} label={recordingLabel(state)} />
+      <span className="hint">{state.config.experience === "boomerang" ? t("recordingHintBoomerang") : t("recordingHint")}</span>
+    </div>
+  );
+}
+
+export function ClipProcessingScreen({ state, t }: ScreenProps) {
+  return (
+    <div className="screen screen-progress" role="status">
+      <ProgressRing percent={state.clipProgress} />
+      <span className="title">{t("processingClip")}</span>
+    </div>
+  );
+}
+
+export function ClipReviewScreen({ state, t, send }: ScreenProps) {
+  const retakesLeft = state.config.maxRetakes - state.retakesUsed;
+  return (
+    <div className="screen screen-panel">
+      <h1 className="title">{t("clipReviewTitle")}</h1>
+      {state.clip && <ClipPlayer clip={state.clip} className="clip-player" />}
+      <div className="actions">
+        {retakesLeft > 0 && (
+          <button type="button" className="btn btn-secondary" onClick={() => send({ type: "retake" })}>
+            {t("retake")}
+            <small>{t("retakesLeft", { n: retakesLeft })}</small>
+          </button>
+        )}
+        <button type="button" className="btn btn-primary" onClick={() => send({ type: "accept" })}>
+          {t("clipAccept")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function ProgressScreen({ state, t }: ScreenProps) {
   return (
     <div className="screen screen-progress" role="status">
@@ -170,7 +221,7 @@ export function ThanksScreen({ state, settings, t, qr }: ScreenProps) {
   return (
     <div className="screen screen-thanks">
       <span className="cta">{t("thanksTitle")}</span>
-      <span className="hint">{settings.thanksText.trim() || t("thanksBody")}</span>
+      <span className="hint">{settings.thanksText.trim() || t(state.clip ? "thanksClipBody" : "thanksBody")}</span>
       {settings.phoneText.trim() && <span className="hint">{settings.phoneText}</span>}
       {qr?.status === "ready" && (
         <div className="share-qr">
@@ -197,7 +248,7 @@ export function ThanksScreen({ state, settings, t, qr }: ScreenProps) {
 export function ErrorScreen({ state, t, send }: ScreenProps) {
   return (
     <div className="screen screen-progress" role="alert">
-      <span className="title">{state.error === "compose" ? t("errCompose") : t("errCamera")}</span>
+      <span className="title">{state.error === "compose" ? t("errCompose") : state.error === "clip" ? t("errClip") : t("errCamera")}</span>
       <div className="actions">
         <button type="button" className="btn btn-secondary" onClick={() => send({ type: "reset" })}>
           {t("errBack")}

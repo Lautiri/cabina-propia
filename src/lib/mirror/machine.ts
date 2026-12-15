@@ -8,6 +8,7 @@
  * (`setTimer`) and gets `timer` back with the same id. Stale ids and stale async results are ignored.
  */
 import type { ErrorKind, PrintWarning, ShareHold } from "../booth/machine";
+import { clipKindOf, type ClipKind, type ClipPhase, type ClipResult, type Experience } from "../media/clip";
 import { buildPlan, type MirrorScript, type PlanStep, type SoundCue } from "./script";
 
 export type { ErrorKind, PrintWarning, ShareHold };
@@ -28,6 +29,9 @@ export interface MirrorConfig {
   errorMs: number;
   print: boolean;
   copies: number;
+  /** Anything but `strip` replaces the photo shots with one clip. */
+  experience: Experience;
+  videoSeconds: number;
 }
 
 export const REVEAL_MS = 4_000;
@@ -43,6 +47,8 @@ export interface MirrorConfigInput {
   cooldownSeconds: number;
   print: boolean;
   copies: number;
+  experience?: Experience;
+  videoSeconds?: number;
 }
 
 export function buildMirrorConfig(i: MirrorConfigInput): MirrorConfig {
@@ -58,10 +64,12 @@ export function buildMirrorConfig(i: MirrorConfigInput): MirrorConfig {
     errorMs: ERROR_MS,
     print: i.print,
     copies: i.copies,
+    experience: i.experience ?? "strip",
+    videoSeconds: i.videoSeconds ?? 10,
   };
 }
 
-export type MirrorPhase = "attract" | "script" | "capturing" | "composing" | "reveal" | "thanks" | "cooldown" | "error";
+export type MirrorPhase = "attract" | "script" | "capturing" | "recording" | "processing" | "composing" | "reveal" | "thanks" | "cooldown" | "error";
 
 export interface MirrorState {
   phase: MirrorPhase;
@@ -76,6 +84,9 @@ export interface MirrorState {
   error: ErrorKind | null;
   printWarning: PrintWarning | null;
   share: ShareHold;
+  clipProgress: number;
+  /** The finished clip shown in the reveal and keyed by the thanks QR. */
+  clip: ClipResult | null;
   /** Id of the only timer allowed to move the machine. */
   timerId: number;
   phaseSince: number;
@@ -92,6 +103,9 @@ export type MirrorEvent = { now: number } & (
   | { type: "captureFailed"; session: number }
   | { type: "composeDone"; session: number; compositionId: number }
   | { type: "composeFailed"; session: number }
+  | { type: "clipProgress"; session: number; phase: ClipPhase; percent: number }
+  | { type: "clipDone"; session: number; clip: ClipResult }
+  | { type: "clipFailed"; session: number }
   | { type: "printResult"; session: number; ok: true }
   | { type: "printResult"; session: number; ok: false; reason: PrintWarning }
 );
@@ -100,6 +114,7 @@ export type MirrorEffect =
   | { type: "setTimer"; id: number; ms: number }
   | { type: "clearTimer" }
   | { type: "capture"; shot: number; session: number }
+  | { type: "recordClip"; kind: ClipKind; seconds: number; session: number }
   | { type: "compose"; captureIds: number[]; session: number }
   | { type: "print"; compositionId: number; copies: number; session: number }
   | { type: "sound"; cue: SoundCue };
@@ -121,6 +136,8 @@ export function initialMirrorState(config: MirrorConfig, now = 0): MirrorState {
     error: null,
     printWarning: null,
     share: "off",
+    clipProgress: 0,
+    clip: null,
     timerId: 0,
     phaseSince: now,
   };
@@ -154,6 +171,14 @@ function advance(s: MirrorState, index: number, now: number): Result {
       [{ type: "clearTimer" }, { type: "compose", captureIds: s.captureIds.slice(0, s.config.slots), session: s.session }],
     ];
   }
+  const clipKind = step.kind === "capture" ? clipKindOf(s.config.experience) : null;
+  if (step.kind === "capture" && clipKind) {
+    // The plan's countdown just ended: record one clip instead of the photo shots.
+    return [
+      { ...s, phase: "recording", stepIndex: index, clipProgress: 0, clip: null, phaseSince: now, timerId: s.timerId + 1 },
+      [{ type: "clearTimer" }, ...soundFx(step.sound), { type: "recordClip", kind: clipKind, seconds: s.config.videoSeconds, session: s.session }],
+    ];
+  }
   if (step.kind === "capture") {
     return [
       { ...s, phase: "capturing", stepIndex: index, phaseSince: now, timerId: s.timerId + 1 },
@@ -183,7 +208,7 @@ export function reduceMirror(s: MirrorState, e: MirrorEvent): Result {
     case "cameraStatus": {
       if (e.ok === s.cameraOk) return stay(s);
       const next = { ...s, cameraOk: e.ok };
-      if (!e.ok && (s.phase === "script" || s.phase === "capturing")) return enterError(next, "camera", e.now);
+      if (!e.ok && (s.phase === "script" || s.phase === "capturing" || s.phase === "recording")) return enterError(next, "camera", e.now);
       return stay(next);
     }
 
@@ -201,6 +226,8 @@ export function reduceMirror(s: MirrorState, e: MirrorEvent): Result {
         error: null,
         printWarning: null,
         share: "off",
+        clipProgress: 0,
+        clip: null,
       };
       return advance(started, 0, e.now);
     }
@@ -247,6 +274,24 @@ export function reduceMirror(s: MirrorState, e: MirrorEvent): Result {
     case "composeFailed":
       if (s.phase !== "composing" || e.session !== s.session) return stay(s);
       return enterError(s, "compose", e.now);
+
+    case "clipProgress": {
+      if ((s.phase !== "recording" && s.phase !== "processing") || e.session !== s.session) return stay(s);
+      if (e.phase === "recording" && s.phase === "processing") return stay(s); // late push of the earlier phase
+      const phase: MirrorPhase = e.phase === "processing" ? "processing" : "recording";
+      if (phase === s.phase && e.percent === s.clipProgress) return stay(s);
+      return stay({ ...s, phase, clipProgress: e.percent });
+    }
+
+    case "clipDone": {
+      if ((s.phase !== "recording" && s.phase !== "processing") || e.session !== s.session) return stay(s);
+      const next: MirrorState = { ...s, phase: "reveal", clip: e.clip, clipProgress: 100, phaseSince: e.now };
+      return withTimer(next, s.config.revealMs, [{ type: "sound", cue: "success" }]);
+    }
+
+    case "clipFailed":
+      if ((s.phase !== "recording" && s.phase !== "processing") || e.session !== s.session) return stay(s);
+      return enterError(s, "clip", e.now);
 
     case "printResult":
       // The photo is already saved: a printer problem is a note on the thanks screen, never a stop.

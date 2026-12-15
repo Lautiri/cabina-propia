@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, type CSSProperties } from "react";
 import type { EffectiveSettings, LimitCode } from "../lib/booth/events";
 import { makeT, type TKey } from "../lib/booth/i18n";
 import LivePreview from "../booth/LivePreview";
+import ClipPlayer from "../booth/ClipPlayer";
+import ProgressRing from "../booth/ProgressRing";
 import { useShareQr } from "../booth/useShareQr";
 import type { MirrorScript } from "../lib/mirror/script";
 import { shouldForwardKey, startTriggers, triggerKey, type TriggerMessage } from "../lib/mirror/triggers";
@@ -21,14 +23,14 @@ interface Props {
 }
 
 /** Phases where the guest should see the live (mirrored) camera. */
-const SHOWS_PREVIEW = new Set(["attract", "script", "capturing", "cooldown"]);
+const SHOWS_PREVIEW = new Set(["attract", "script", "capturing", "recording", "cooldown"]);
 
 /** The key of a text-bearing plan step; the dictionary guarantees it exists (the script was validated). */
 const asKey = (k: string | null) => (k ?? "mirrorGreeting") as TKey;
 
 export default function MirrorGuest({ flow, script, slots, deviceId, active, blocked, onLimit }: Props) {
   const { state, send, revealUrl } = useMirror(flow, script, slots, deviceId, onLimit);
-  const qr = useShareQr(state.phase, state.compositionId);
+  const qr = useShareQr(state.phase, state.clip ? state.clip.uploadId : state.compositionId, state.clip ? "upload" : "composition");
   const t = useMemo(() => makeT(flow.language), [flow.language]);
 
   useEffect(() => {
@@ -126,6 +128,20 @@ export default function MirrorGuest({ flow, script, slots, deviceId, active, blo
 
       {state.phase === "capturing" && flow.flash && <div key={state.stepIndex} className="mirror-flash" />}
 
+      {state.phase === "recording" && (
+        <div className="mirror-screen mirror-recording" role="status" aria-live="polite">
+          <ProgressRing percent={state.clipProgress} />
+          <span className="mirror-hint">{t("recording")}</span>
+        </div>
+      )}
+
+      {state.phase === "processing" && (
+        <div className="mirror-screen" role="status">
+          <ProgressRing percent={state.clipProgress} />
+          <span className="mirror-hint">{t("processingClip")}</span>
+        </div>
+      )}
+
       {state.phase === "composing" && (
         <div className="mirror-screen" role="status">
           <div className="spinner" />
@@ -136,14 +152,18 @@ export default function MirrorGuest({ flow, script, slots, deviceId, active, blo
       {state.phase === "reveal" && (
         <div className="mirror-screen mirror-reveal">
           <span className="mirror-title mirror-pop">{t("mirrorRevealTitle")}</span>
-          {revealUrl && <img className="mirror-strip" src={revealUrl} alt="" />}
+          {state.clip ? (
+            <ClipPlayer clip={state.clip} className="mirror-strip" />
+          ) : (
+            revealUrl && <img className="mirror-strip" src={revealUrl} alt="" />
+          )}
         </div>
       )}
 
       {state.phase === "thanks" && (
         <div className="mirror-screen mirror-thanks">
           <span className="mirror-title">{t("thanksTitle")}</span>
-          <span className="mirror-hint">{flow.thanksText.trim() || t("thanksBody")}</span>
+          <span className="mirror-hint">{flow.thanksText.trim() || t(state.clip ? "thanksClipBody" : "thanksBody")}</span>
           {flow.phoneText.trim() && <span className="mirror-hint">{flow.phoneText}</span>}
           {qr.status === "ready" && (
             <div className="mirror-qr">
@@ -168,7 +188,7 @@ export default function MirrorGuest({ flow, script, slots, deviceId, active, blo
 
       {state.phase === "error" && (
         <div className="mirror-screen" role="alert">
-          <span className="mirror-title">{state.error === "compose" ? t("errCompose") : t("errCamera")}</span>
+          <span className="mirror-title">{state.error === "compose" ? t("errCompose") : state.error === "clip" ? t("errClip") : t("errCamera")}</span>
         </div>
       )}
     </div>

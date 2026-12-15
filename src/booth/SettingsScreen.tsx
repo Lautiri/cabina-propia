@@ -6,6 +6,7 @@ import { listCameras, type CameraDevice } from "../lib/camera";
 import { listLayouts, type LayoutInfo } from "../lib/compositor";
 import { listPrinters, type PrinterInfo } from "../lib/printing";
 import { validateMirror, type AppMode } from "../lib/mirror/settings";
+import MediaSettingsSection from "./MediaSettings";
 import MirrorSettingsSection from "./MirrorSettings";
 
 interface Props {
@@ -202,6 +203,15 @@ export default function SettingsScreen({ initial, onSaved, onOpenEvents, onOpenS
           <input type="checkbox" checked={draft.flash} onChange={(e) => set("flash", e.target.checked)} />
           {t("flash")}
         </label>
+        <Field label={t("experienceLabel")} error={err("experience")}>
+          <select value={draft.experience} onChange={(e) => set("experience", e.target.value as BoothSettings["experience"])}>
+            <option value="strip">{t("experienceStrip")}</option>
+            <option value="video">{t("experienceVideo")}</option>
+            <option value="gif">{t("experienceGif")}</option>
+            <option value="boomerang">{t("experienceBoomerang")}</option>
+          </select>
+        </Field>
+        <Field label={t("videoSeconds")} error={err("videoSeconds")}>{numInput("videoSeconds")}</Field>
         <Field label={t("layout")} error={err("layoutId")}>
           <select value={draft.layoutId} onChange={(e) => set("layoutId", e.target.value)}>
             {layouts.length === 0 && <option value={draft.layoutId}>{draft.layoutId}</option>}
@@ -252,6 +262,8 @@ export default function SettingsScreen({ initial, onSaved, onOpenEvents, onOpenS
           <input type="text" maxLength={MAX_TEXT_CHARS} value={draft.thanksText} onChange={(e) => set("thanksText", e.target.value)} />
         </Field>
       </section>
+
+      <MediaSettingsSection t={t} />
 
       <MirrorSettingsSection
         t={t}

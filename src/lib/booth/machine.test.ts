@@ -19,6 +19,8 @@ const cfg: MachineConfig = {
   thanksMs: 8_000,
   thanksQrMs: 25_000,
   copies: 1,
+  experience: "strip",
+  videoSeconds: 10,
 };
 
 type Step = [BoothState, Effect[]];
@@ -381,5 +383,123 @@ describe("inactivity and reset", () => {
     expect(apply(initialState(cfg), { type: "configChanged", config: next, now: T }).config.countdownSeconds).toBe(5);
     const busy = apply(initialState(cfg), { type: "start", now: T });
     expect(apply(busy, { type: "configChanged", config: next, now: T }).config.countdownSeconds).toBe(3);
+  });
+});
+
+describe("clip experiences", () => {
+  const clip = { jobId: 5, mediaId: 9, kind: "video" as const, width: 960, height: 540, uploadId: 3 };
+  const videoCfg: MachineConfig = { ...cfg, experience: "video", videoSeconds: 12 };
+
+  function recording(config: MachineConfig = videoCfg): BoothState {
+    return toCountdownDone(apply(initialState(config), { type: "start", now: T }));
+  }
+
+  it("buildMachineConfig carries the experience and defaults to the strip", () => {
+    const base = { countdownSeconds: 3, shotsPerSession: 3, delayBetweenShotsMs: 0, maxRetakes: 1, inactivityTimeoutSeconds: 60, copies: 1 };
+    expect(buildMachineConfig(base, 3)).toMatchObject({ experience: "strip", videoSeconds: 10 });
+    expect(buildMachineConfig({ ...base, experience: "gif", videoSeconds: 20 }, 3)).toMatchObject({ experience: "gif", videoSeconds: 20 });
+  });
+
+  it("the strip experience still captures photos at the end of the countdown", () => {
+    const [, fx] = run(apply(initialState(cfg), { type: "start", now: T }, { type: "countdownTick", now: T }, { type: "countdownTick", now: T }), { type: "countdownTick", now: T });
+    expect(fx).toEqual([{ type: "capture", shot: 0, session: 1 }]);
+  });
+
+  it("the countdown ends in a recording instead of a photo", () => {
+    let s = apply(initialState(videoCfg), { type: "start", now: T }, { type: "countdownTick", now: T }, { type: "countdownTick", now: T });
+    const [r, fx] = run(s, { type: "countdownTick", now: T });
+    expect(r.phase).toBe("recording");
+    expect(r.clipProgress).toBe(0);
+    expect(fx).toEqual([{ type: "recordClip", kind: "video", seconds: 12, session: 1 }]);
+    s = r;
+    expect(s.captureIds).toEqual([]);
+  });
+
+  it.each([
+    ["gif", "gif"],
+    ["boomerang", "boomerang"],
+  ] as const)("a %s experience records a %s", (experience, kind) => {
+    const s = apply(initialState({ ...cfg, experience }), { type: "start", now: T }, { type: "countdownTick", now: T }, { type: "countdownTick", now: T });
+    const [, fx] = run(s, { type: "countdownTick", now: T });
+    expect(fx).toEqual([{ type: "recordClip", kind, seconds: 10, session: 1 }]);
+  });
+
+  it("progress drives the ring, then the processing phase", () => {
+    let s = recording();
+    s = apply(s, { type: "clipProgress", session: s.session, phase: "recording", percent: 40, now: T });
+    expect([s.phase, s.clipProgress]).toEqual(["recording", 40]);
+    s = apply(s, { type: "clipProgress", session: s.session, phase: "processing", percent: 10, now: T + 5 });
+    expect([s.phase, s.clipProgress]).toEqual(["processing", 10]);
+    s = apply(s, { type: "clipProgress", session: s.session, phase: "recording", percent: 99, now: T + 6 });
+    expect([s.phase, s.clipProgress]).toEqual(["processing", 10]); // late push of the earlier phase
+  });
+
+  it("identical progress is not a new state (no re-render)", () => {
+    const s = apply(recording(), { type: "clipProgress", session: 1, phase: "recording", percent: 40, now: T });
+    expect(reduce(s, { type: "clipProgress", session: 1, phase: "recording", percent: 40, now: T })[0]).toBe(s);
+  });
+
+  it("a finished clip is shown for review, then accepted into the thanks screen without printing", () => {
+    let s = recording();
+    s = apply(s, { type: "clipDone", session: s.session, clip, now: T });
+    expect(s.phase).toBe("clipReview");
+    expect(s.clip).toEqual(clip);
+    const [t, fx] = run(s, { type: "accept", now: T + 1 });
+    expect(t.phase).toBe("thanks");
+    expect(t.clip).toEqual(clip);
+    expect(t.compositionId).toBeNull();
+    expect(fx).toEqual([]);
+  });
+
+  it("a clip can be retaken while retakes remain, then it goes back to a countdown", () => {
+    let s = apply(recording(), { type: "clipDone", session: 1, clip, now: T });
+    s = apply(s, { type: "retake", now: T + 1 });
+    expect([s.phase, s.retakesUsed, s.clip]).toEqual(["countdown", 1, null]);
+    s = apply(toCountdownDone(s), { type: "clipDone", session: s.session, clip, now: T });
+    expect(apply(s, { type: "retake", now: T }).phase).toBe("clipReview"); // no retakes left
+  });
+
+  it("a failed clip shows the clip error and retry restarts the countdown", () => {
+    const s = apply(recording(), { type: "clipFailed", session: 1, now: T });
+    expect([s.phase, s.error]).toEqual(["error", "clip"]);
+    const [r, fx] = run(s, { type: "retry", now: T });
+    expect(r.phase).toBe("countdown");
+    expect(fx).toEqual([{ type: "startCountdown", leadMs: 0 }]);
+  });
+
+  it("results of an older session are ignored", () => {
+    const s = recording();
+    for (const e of [
+      { type: "clipDone", session: 0, clip, now: T },
+      { type: "clipFailed", session: 0, now: T },
+      { type: "clipProgress", session: 0, phase: "processing", percent: 5, now: T },
+    ] as BoothEvent[]) {
+      expect(reduce(s, e)[0]).toBe(s);
+    }
+    const idle = apply(s, { type: "reset", now: T });
+    expect(reduce(idle, { type: "clipDone", session: s.session, clip, now: T })[0]).toBe(idle);
+  });
+
+  it("a reset mid-recording cancels the timers (and with them the clip job)", () => {
+    const [idle, fx] = run(recording(), { type: "reset", now: T });
+    expect(idle.phase).toBe("idle");
+    expect(fx).toEqual([{ type: "cancelTimers" }]);
+  });
+
+  it("losing the camera while recording is a camera error", () => {
+    const s = apply(recording(), { type: "cameraStatus", ok: false, now: T });
+    expect([s.phase, s.error]).toEqual(["error", "camera"]);
+  });
+
+  it("inactivity during the review returns to idle", () => {
+    const s = apply(recording(), { type: "clipDone", session: 1, clip, now: T });
+    expect(apply(s, { type: "tick", now: T + 30_000 }).phase).toBe("idle");
+  });
+
+  it("the share QR holds the thanks screen longer for clips too", () => {
+    let s = apply(recording(), { type: "clipDone", session: 1, clip, now: T }, { type: "accept", now: T });
+    s = apply(s, { type: "shareState", share: "ready", now: T });
+    expect(apply(s, { type: "tick", now: T + 10_000 }).phase).toBe("thanks");
+    expect(apply(s, { type: "tick", now: T + 25_000 }).phase).toBe("idle");
   });
 });

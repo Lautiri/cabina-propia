@@ -35,9 +35,9 @@ export function deriveSessionEvents(prev: BoothState, next: BoothState): Session
         payload: {
           outcome: "completed",
           errorKind: null,
-          shotsTaken: next.captureIds.length,
+          shotsTaken: next.clip ? 1 : next.captureIds.length,
           retakes: next.retakesUsed,
-          printedCopies: next.config.copies,
+          printedCopies: next.clip ? 0 : next.config.copies,
         },
       },
     ];

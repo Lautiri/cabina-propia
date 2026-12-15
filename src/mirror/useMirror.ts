@@ -9,6 +9,7 @@ import { buildMirrorConfig, initialMirrorState, reduceMirror, type MirrorEvent, 
 import type { MirrorScript } from "../lib/mirror/script";
 import { deriveMirrorSessionEvents } from "../lib/mirror/sessions";
 import { createSoundPlayer } from "../lib/mirror/sound";
+import { cancelMediaJob, runClip } from "../lib/media/api";
 import { enqueuePrint, listPrinters, printerStatus } from "../lib/printing";
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -36,8 +37,20 @@ export function useMirror(
         cooldownSeconds: flow.mirror.cooldownSeconds,
         print: flow.mirror.print,
         copies: flow.copies,
+        experience: flow.experience,
+        videoSeconds: flow.videoSeconds,
       }),
-    [script, flow.shotsPerSession, slots, flow.mirror.posePrompts, flow.mirror.cooldownSeconds, flow.mirror.print, flow.copies],
+    [
+      script,
+      flow.shotsPerSession,
+      slots,
+      flow.mirror.posePrompts,
+      flow.mirror.cooldownSeconds,
+      flow.mirror.print,
+      flow.copies,
+      flow.experience,
+      flow.videoSeconds,
+    ],
   );
   const [state, setState] = useState<MirrorState>(() => initialMirrorState(config, Date.now()));
   const [revealUrl, setRevealUrl] = useState<string | null>(null);
@@ -73,6 +86,9 @@ export function useMirror(
         setRevealUrl(lastUrl);
         return record.id;
       },
+      recordClip: (kind, seconds, onProgress, onQueued) =>
+        runClip({ kind, seconds, mirror: live.current.flow.mirrorPreview }, onProgress, onQueued),
+      cancelClip: (jobId) => cancelMediaJob(jobId),
       print: async (compositionId, copies) => {
         const printer = live.current.flow.printer ?? undefined;
         try {

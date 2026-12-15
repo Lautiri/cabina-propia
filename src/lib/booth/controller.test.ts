@@ -114,3 +114,51 @@ describe("printOutcomeFromStatus", () => {
     }
   });
 });
+
+describe("clip effects", () => {
+  const clip = { jobId: 5, mediaId: 9, kind: "video" as const, width: 960, height: 540, uploadId: 3 };
+
+  it("records a clip, forwards progress and reports the result with the session", async () => {
+    const recordClip = vi.fn(async (_k, _s, onProgress: (p: "recording" | "processing", n: number) => void, onQueued: (id: number) => void) => {
+      onQueued(5);
+      onProgress("recording", 50);
+      return clip;
+    });
+    const { events, runner } = setup({ recordClip });
+    runner.run([{ type: "recordClip", kind: "video", seconds: 8, session: 4 }]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recordClip).toHaveBeenCalledWith("video", 8, expect.any(Function), expect.any(Function));
+    expect(events).toEqual([
+      { type: "clipProgress", session: 4, phase: "recording", percent: 50, now: 42 },
+      { type: "clipDone", session: 4, clip, now: 42 },
+    ]);
+  });
+
+  it("reports a failed clip, and a missing clip dependency, as clipFailed", async () => {
+    const failing = setup({ recordClip: vi.fn().mockRejectedValue(new Error("no disk")) });
+    failing.runner.run([{ type: "recordClip", kind: "gif", seconds: 3, session: 2 }]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(failing.events).toEqual([{ type: "clipFailed", session: 2, now: 42 }]);
+    const missing = setup();
+    missing.runner.run([{ type: "recordClip", kind: "gif", seconds: 3, session: 2 }]);
+    expect(missing.events).toEqual([{ type: "clipFailed", session: 2, now: 42 }]);
+  });
+
+  it("cancelTimers cancels the running clip job once, and not a finished one", async () => {
+    let resolve: (c: typeof clip) => void = () => undefined;
+    const cancelClip = vi.fn().mockResolvedValue(undefined);
+    const recordClip = vi.fn((_k, _s, _p, onQueued: (id: number) => void) => {
+      onQueued(7);
+      return new Promise<typeof clip>((r) => (resolve = r));
+    });
+    const { runner } = setup({ recordClip, cancelClip });
+    runner.run([{ type: "recordClip", kind: "video", seconds: 8, session: 1 }]);
+    runner.run([{ type: "cancelTimers" }, { type: "cancelTimers" }]);
+    expect(cancelClip).toHaveBeenCalledTimes(1);
+    expect(cancelClip).toHaveBeenCalledWith(7);
+    resolve(clip);
+    await vi.advanceTimersByTimeAsync(0);
+    runner.run([{ type: "cancelTimers" }]);
+    expect(cancelClip).toHaveBeenCalledTimes(1);
+  });
+});

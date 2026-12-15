@@ -5,6 +5,7 @@ import { enqueuePrint, listPrinters, printerStatus } from "../lib/printing";
 import { createEffectRunner, printOutcomeFromStatus, type ControllerDeps } from "../lib/booth/controller";
 import { finishSession, limitCodeFromError, startSession, type LimitCode } from "../lib/booth/events";
 import { buildMachineConfig, initialState, reduce, type BoothEvent, type BoothState } from "../lib/booth/machine";
+import { cancelMediaJob, runClip } from "../lib/media/api";
 import { createSessionTracker, deriveSessionEvents } from "../lib/booth/sessions";
 import type { BoothSettings } from "../lib/booth/settings";
 
@@ -44,6 +45,9 @@ export function useBooth(settings: BoothSettings, slots: number, deviceId: strin
       capture: async () => (await capturePhoto({ deviceId: live.current.deviceId })).id,
       compose: async (captureIds) =>
         (await composeStrip({ layoutId: live.current.settings.layoutId, captureIds })).id,
+      recordClip: (kind, seconds, onProgress, onQueued) =>
+        runClip({ kind, seconds, mirror: live.current.settings.mirrorPreview }, onProgress, onQueued),
+      cancelClip: (jobId) => cancelMediaJob(jobId),
       print: async (compositionId, copies) => {
         const printer = live.current.settings.printer ?? undefined;
         try {

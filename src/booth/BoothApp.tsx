@@ -29,10 +29,13 @@ import StatsScreen from "./StatsScreen";
 import UploadsScreen from "./UploadsScreen";
 import {
   CapturingScreen,
+  ClipProcessingScreen,
+  ClipReviewScreen,
   CountdownScreen,
   ErrorScreen,
   IdleScreen,
   ProgressScreen,
+  RecordingScreen,
   ReviewScreen,
   SelectScreen,
   ThanksScreen,
@@ -47,7 +50,7 @@ type View = "booth" | "pin" | "settings" | "events" | "stats" | "uploads" | "dia
 type Shell = "launcher" | AppMode;
 
 /** Phases where the guest should see the live camera behind the UI. */
-const SHOWS_PREVIEW = new Set(["idle", "countdown", "capturing"]);
+const SHOWS_PREVIEW = new Set(["idle", "countdown", "capturing", "recording"]);
 
 export default function BoothApp() {
   /** Global settings: what the operator edits. */
@@ -136,7 +139,7 @@ interface BoothProps {
 function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view, setView, statsEventId, setStatsEventId, pendingUploads, onSaved, onRefresh }: BoothProps) {
   const [gate, setGate] = useState<LimitCode | null>(null);
   const { state, send } = useBooth(flow, slots, deviceId, setGate);
-  const qr = useShareQr(state.phase, state.compositionId);
+  const qr = useShareQr(state.phase, state.clip ? state.clip.uploadId : state.compositionId, state.clip ? "upload" : "composition");
   // Thanks stays up longer while the QR is pending or on screen.
   useEffect(() => {
     send({ type: "shareState", share: qr.status });
@@ -281,6 +284,9 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
       {state.phase === "idle" && <IdleScreen {...props} />}
       {state.phase === "countdown" && <CountdownScreen {...props} />}
       {state.phase === "capturing" && <CapturingScreen {...props} />}
+      {state.phase === "recording" && <RecordingScreen {...props} />}
+      {state.phase === "processing" && <ClipProcessingScreen {...props} />}
+      {state.phase === "clipReview" && <ClipReviewScreen {...props} />}
       {state.phase === "reviewing" && <ReviewScreen {...props} />}
       {state.phase === "selecting" && <SelectScreen {...props} />}
       {(state.phase === "composing" || state.phase === "printing") && <ProgressScreen {...props} />}

@@ -17,14 +17,14 @@ export function deriveMirrorSessionEvents(prev: MirrorState, next: MirrorState):
         payload: {
           outcome: "completed",
           errorKind: null,
-          shotsTaken: next.captureIds.length,
+          shotsTaken: next.clip ? 1 : next.captureIds.length,
           retakes: 0,
-          printedCopies: next.config.print ? next.config.copies : 0,
+          printedCopies: next.config.print && !next.clip ? next.config.copies : 0,
         },
       },
     ];
   }
-  const live = ["script", "capturing", "composing", "reveal", "error"];
+  const live = ["script", "capturing", "recording", "processing", "composing", "reveal", "error"];
   if (next.phase === "attract" && live.includes(prev.phase)) {
     const isError = prev.phase === "error";
     return [

@@ -4,6 +4,8 @@
  * effects and feeds results back as events, so every rule here is unit-testable.
  */
 
+import { clipKindOf, type ClipKind, type ClipPhase, type ClipResult, type Experience } from "../media/clip";
+
 export interface MachineConfig {
   countdownSeconds: number;
   /** Photos taken per session; never fewer than `slots`. */
@@ -17,6 +19,10 @@ export interface MachineConfig {
   /** Thanks duration while a share QR is pending or on screen, so the guest has time to scan it. */
   thanksQrMs: number;
   copies: number;
+  /** What the guest takes home; anything but `strip` records a clip instead of taking photos. */
+  experience: Experience;
+  /** Length of the video experience. */
+  videoSeconds: number;
 }
 
 export interface MachineConfigInput {
@@ -26,6 +32,8 @@ export interface MachineConfigInput {
   maxRetakes: number;
   inactivityTimeoutSeconds: number;
   copies: number;
+  experience?: Experience;
+  videoSeconds?: number;
 }
 
 export const THANKS_MS = 8_000;
@@ -42,6 +50,8 @@ export function buildMachineConfig(s: MachineConfigInput, slots: number): Machin
     thanksMs: THANKS_MS,
     thanksQrMs: THANKS_QR_MS,
     copies: s.copies,
+    experience: s.experience ?? "strip",
+    videoSeconds: s.videoSeconds ?? 10,
   };
 }
 
@@ -49,6 +59,9 @@ export type Phase =
   | "idle"
   | "countdown"
   | "capturing"
+  | "recording"
+  | "processing"
+  | "clipReview"
   | "reviewing"
   | "selecting"
   | "composing"
@@ -56,7 +69,7 @@ export type Phase =
   | "thanks"
   | "error";
 
-export type ErrorKind = "camera" | "compose";
+export type ErrorKind = "camera" | "compose" | "clip";
 export type PrintWarning = "paperOut" | "other" | "limit";
 /** Mirror of the Thanks-screen QR state (see shareQr.ts); only decides how long thanks stays up. */
 export type ShareHold = "off" | "pending" | "ready" | "offline";
@@ -76,6 +89,10 @@ export interface BoothState {
   error: ErrorKind | null;
   printWarning: PrintWarning | null;
   share: ShareHold;
+  /** 0-100 progress of the clip being recorded or encoded. */
+  clipProgress: number;
+  /** The finished clip, while the guest reviews it and on the thanks screen. */
+  clip: ClipResult | null;
   lastActivityAt: number;
   phaseSince: number;
 }
@@ -98,6 +115,9 @@ export type BoothEvent = { now: number } & (
   | { type: "captureFailed"; session: number }
   | { type: "composeDone"; session: number; compositionId: number }
   | { type: "composeFailed"; session: number }
+  | { type: "clipProgress"; session: number; phase: ClipPhase; percent: number }
+  | { type: "clipDone"; session: number; clip: ClipResult }
+  | { type: "clipFailed"; session: number }
   | { type: "printResult"; session: number; ok: true }
   | { type: "printResult"; session: number; ok: false; reason: PrintWarning }
 );
@@ -108,6 +128,7 @@ export type Effect =
   | { type: "capture"; shot: number; session: number }
   | { type: "compose"; captureIds: number[]; session: number }
   | { type: "print"; compositionId: number; copies: number; session: number }
+  | { type: "recordClip"; kind: ClipKind; seconds: number; session: number }
   | { type: "cancelTimers" };
 
 const NONE: Effect[] = [];
@@ -127,6 +148,8 @@ export function initialState(config: MachineConfig, now = 0): BoothState {
     error: null,
     printWarning: null,
     share: "off",
+    clipProgress: 0,
+    clip: null,
     lastActivityAt: now,
     phaseSince: now,
   };
@@ -168,7 +191,7 @@ function startCompose(s: BoothState, ids: number[], now: number): Result {
   ];
 }
 
-const INTERACTIVE: Phase[] = ["reviewing", "selecting", "error"];
+const INTERACTIVE: Phase[] = ["reviewing", "clipReview", "selecting", "error"];
 
 export function reduce(s: BoothState, e: BoothEvent): Result {
   switch (e.type) {
@@ -181,7 +204,9 @@ export function reduce(s: BoothState, e: BoothEvent): Result {
     case "cameraStatus": {
       if (e.ok === s.cameraOk) return stay(s);
       const next = { ...s, cameraOk: e.ok };
-      if (!e.ok && (s.phase === "countdown" || s.phase === "capturing")) return enterError(next, "camera", e.now);
+      if (!e.ok && (s.phase === "countdown" || s.phase === "capturing" || s.phase === "recording")) {
+        return enterError(next, "camera", e.now);
+      }
       return stay(next);
     }
 
@@ -211,11 +236,20 @@ export function reduce(s: BoothState, e: BoothEvent): Result {
         compositionId: null,
         error: null,
         printWarning: null,
+        clip: null,
+        clipProgress: 0,
       });
 
     case "countdownTick": {
       if (s.phase !== "countdown") return stay(s);
       if (s.countdownLeft > 1) return stay({ ...s, countdownLeft: s.countdownLeft - 1 });
+      const kind = clipKindOf(s.config.experience);
+      if (kind) {
+        return [
+          { ...s, phase: "recording", countdownLeft: 0, clipProgress: 0, clip: null, phaseSince: e.now },
+          [{ type: "recordClip", kind, seconds: s.config.videoSeconds, session: s.session }],
+        ];
+      }
       return [
         { ...s, phase: "capturing", countdownLeft: 0, phaseSince: e.now },
         [{ type: "capture", shot: s.shotIndex, session: s.session }],
@@ -242,10 +276,19 @@ export function reduce(s: BoothState, e: BoothEvent): Result {
     }
 
     case "retake":
-      if (s.phase !== "reviewing" || s.retakesUsed >= s.config.maxRetakes) return stay(s);
-      return enterCountdown(s, e.now, 0, { captureIds: [], selected: [], shotIndex: 0, retakesUsed: s.retakesUsed + 1 });
+      if ((s.phase !== "reviewing" && s.phase !== "clipReview") || s.retakesUsed >= s.config.maxRetakes) return stay(s);
+      return enterCountdown(s, e.now, 0, {
+        captureIds: [],
+        selected: [],
+        shotIndex: 0,
+        retakesUsed: s.retakesUsed + 1,
+        clip: null,
+        clipProgress: 0,
+      });
 
     case "accept": {
+      // A clip is already saved and queued for delivery: accepting it goes straight to the farewell.
+      if (s.phase === "clipReview") return stay({ ...s, phase: "thanks", printWarning: null, phaseSince: e.now });
       if (s.phase !== "reviewing") return stay(s);
       if (s.captureIds.length > s.config.slots) {
         return stay({ ...s, phase: "selecting", selected: [], lastActivityAt: e.now, phaseSince: e.now });
@@ -276,6 +319,22 @@ export function reduce(s: BoothState, e: BoothEvent): Result {
     case "composeFailed":
       if (s.phase !== "composing" || e.session !== s.session) return stay(s);
       return enterError(s, "compose", e.now);
+
+    case "clipProgress": {
+      if ((s.phase !== "recording" && s.phase !== "processing") || e.session !== s.session) return stay(s);
+      if (e.phase === "recording" && s.phase === "processing") return stay(s); // late push of the earlier phase
+      const phase: Phase = e.phase === "processing" ? "processing" : "recording";
+      if (phase === s.phase && e.percent === s.clipProgress) return stay(s);
+      return stay({ ...s, phase, clipProgress: e.percent, phaseSince: phase === s.phase ? s.phaseSince : e.now });
+    }
+
+    case "clipDone":
+      if ((s.phase !== "recording" && s.phase !== "processing") || e.session !== s.session) return stay(s);
+      return stay({ ...s, phase: "clipReview", clip: e.clip, clipProgress: 100, lastActivityAt: e.now, phaseSince: e.now });
+
+    case "clipFailed":
+      if ((s.phase !== "recording" && s.phase !== "processing") || e.session !== s.session) return stay(s);
+      return enterError(s, "clip", e.now);
 
     case "printResult":
       if (s.phase !== "printing" || e.session !== s.session) return stay(s);

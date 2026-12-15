@@ -28,6 +28,10 @@ export interface Stats {
   paperRollsUsed: number;
   paperRollsNeeded: number;
   errorsByKind: Record<string, number>;
+  /** Finished video, GIF and boomerang clips by kind. */
+  clipsByKind: Record<string, number>;
+  clipsFailed: number;
+  clipAvgEncodeMs: number | null;
 }
 
 export interface Bar {
@@ -79,6 +83,8 @@ export function errorKindKey(kind: string): TKey {
       return "errorKindCompose";
     case "print":
       return "errorKindPrint";
+    case "media":
+      return "errorKindMedia";
     default:
       return "errorKindUnknown";
   }

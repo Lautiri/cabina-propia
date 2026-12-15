@@ -192,3 +192,10 @@
     animation-iteration-count: 1;
   }
 }
+
+.mirror-recording {
+  justify-content: flex-end;
+  padding-bottom: 8vh;
+  background: none;
+  pointer-events: none;
+}

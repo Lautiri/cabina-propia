@@ -111,6 +111,7 @@ export default function StatsScreen({ t, initialEventId, onClose }: Props) {
     }
   }
 
+  const clipTotal = stats ? Object.values(stats.clipsByKind ?? {}).reduce((a, b) => a + b, 0) : 0;
   const errorEntries = stats ? Object.entries(stats.errorsByKind) : [];
   return (
     <main className="settings">
@@ -160,6 +161,19 @@ export default function StatsScreen({ t, initialEventId, onClose }: Props) {
             <Card label={t("statUploadsPending")} value={String(stats.uploadsPending)} detail={stats.uploadsFailed > 0 ? t("statUploadsFailed") + ": " + stats.uploadsFailed : undefined} />
             <Card label={t("statAvgDuration")} value={formatDuration(stats.avgSessionSeconds)} />
             <Card label={t("statPeakHour")} value={formatHour(stats.peakHour)} />
+            {clipTotal > 0 && (
+              <Card
+                label={t("statClips")}
+                value={String(clipTotal)}
+                detail={Object.entries(stats.clipsByKind ?? {})
+                  .map(([k, n]) => `${n} ${t(k === "video" ? "clipKindVideo" : k === "gif" ? "clipKindGif" : "clipKindBoomerang")}`)
+                  .join(" · ")}
+              />
+            )}
+            {clipTotal > 0 && stats.clipAvgEncodeMs != null && (
+              <Card label={t("statClipEncode")} value={formatDuration(stats.clipAvgEncodeMs / 1000)} />
+            )}
+            {(stats.clipsFailed ?? 0) > 0 && <Card label={t("statClipsFailed")} value={String(stats.clipsFailed)} />}
             <Card label={t("statPaper")} value={formatRolls(stats.paperRollsUsed)} detail={t("statPaperDetail", { n: stats.paperRollsNeeded })} />
           </section>
 

@@ -131,3 +131,33 @@ describe("session tracker", () => {
     await vi.waitFor(() => expect(deps.finish).toHaveBeenCalledTimes(1));
   });
 });
+
+describe("clip sessions", () => {
+  const clipCfg = buildMachineConfig(
+    { countdownSeconds: 1, shotsPerSession: 2, delayBetweenShotsMs: 0, maxRetakes: 1, inactivityTimeoutSeconds: 10, copies: 2, experience: "video", videoSeconds: 5 },
+    2,
+  );
+  const clip = { jobId: 1, mediaId: 1, kind: "video" as const, width: 1, height: 1, uploadId: null };
+
+  it("a delivered clip completes the session with one shot and no prints", () => {
+    const { out } = drive(
+      [{ type: "start" }, { type: "countdownTick" }, { type: "clipDone", session: 1, clip }, { type: "accept" }],
+      initialState(clipCfg, 0),
+    );
+    expect(out[out.length - 1]).toEqual({
+      type: "finish",
+      session: 1,
+      payload: { outcome: "completed", errorKind: null, shotsTaken: 1, retakes: 0, printedCopies: 0 },
+    });
+  });
+
+  it("leaving mid-recording abandons it; a clip failure left on screen ends as an error", () => {
+    const left = drive([{ type: "start" }, { type: "countdownTick" }, { type: "reset" }], initialState(clipCfg, 0));
+    expect(left.out[left.out.length - 1]).toMatchObject({ type: "finish", payload: { outcome: "abandoned" } });
+    const failed = drive(
+      [{ type: "start" }, { type: "countdownTick" }, { type: "clipFailed", session: 1 }, { type: "reset" }],
+      initialState(clipCfg, 0),
+    );
+    expect(failed.out[failed.out.length - 1]).toMatchObject({ payload: { outcome: "error", errorKind: "clip" } });
+  });
+});

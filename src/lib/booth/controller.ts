@@ -4,6 +4,7 @@
  */
 import type { BoothEvent, Effect, PrintWarning } from "./machine";
 import type { PrinterStatus } from "../printing";
+import type { ClipKind, ClipPhase, ClipResult } from "../media/clip";
 
 export type PrintOutcome = { ok: true } | { ok: false; reason: PrintWarning };
 
@@ -13,6 +14,15 @@ export interface ControllerDeps {
   capture(): Promise<number>;
   compose(captureIds: number[]): Promise<number>;
   print(compositionId: number, copies: number): Promise<PrintOutcome>;
+  /** Records and encodes a clip; `onQueued` receives the job id so the runner can cancel it. */
+  recordClip?(
+    kind: ClipKind,
+    seconds: number,
+    onProgress: (phase: ClipPhase, percent: number) => void,
+    onQueued: (jobId: number) => void,
+  ): Promise<ClipResult>;
+  /** Stops a clip job whose guest walked away. */
+  cancelClip?(jobId: number): Promise<unknown>;
 }
 
 /** The job is queued either way; this only decides which message the guest sees. */
@@ -28,6 +38,7 @@ export function createEffectRunner(deps: ControllerDeps, send: (event: BoothEven
   let lead: ReturnType<typeof setTimeout> | null = null;
   let ticker: ReturnType<typeof setInterval> | null = null;
   let disposed = false;
+  let activeClip: number | null = null;
 
   const emit = (event: BoothEvent) => {
     if (!disposed) send(event);
@@ -43,6 +54,11 @@ export function createEffectRunner(deps: ControllerDeps, send: (event: BoothEven
       switch (fx.type) {
         case "cancelTimers":
           clearTimers();
+          // The guest left (reset, timeout, error): do not keep recording or encoding for nobody.
+          if (activeClip !== null) {
+            void deps.cancelClip?.(activeClip)?.catch(() => undefined);
+            activeClip = null;
+          }
           break;
         case "startCountdown":
           clearTimers();
@@ -64,6 +80,31 @@ export function createEffectRunner(deps: ControllerDeps, send: (event: BoothEven
             () => emit({ type: "composeFailed", session: fx.session, now: deps.now() }),
           );
           break;
+        case "recordClip": {
+          clearTimers();
+          if (!deps.recordClip) {
+            emit({ type: "clipFailed", session: fx.session, now: deps.now() });
+            break;
+          }
+          deps
+            .recordClip(
+              fx.kind,
+              fx.seconds,
+              (phase, percent) => emit({ type: "clipProgress", session: fx.session, phase, percent, now: deps.now() }),
+              (jobId) => (activeClip = jobId),
+            )
+            .then(
+              (clip) => {
+                activeClip = null;
+                emit({ type: "clipDone", session: fx.session, clip, now: deps.now() });
+              },
+              () => {
+                activeClip = null;
+                emit({ type: "clipFailed", session: fx.session, now: deps.now() });
+              },
+            );
+          break;
+        }
         case "print":
           deps.print(fx.compositionId, fx.copies).then(
             (outcome) =>

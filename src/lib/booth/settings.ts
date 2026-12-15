@@ -1,5 +1,6 @@
 /** Mirrors `src-tauri/src/booth/settings.rs`; the Rust side stays the source of truth on save. */
 
+import { isExperience, MAX_VIDEO_SECONDS, MIN_VIDEO_SECONDS, type Experience } from "../media/clip";
 import { DEFAULT_MIRROR, isAppMode, mergeMirror, validateMirror, type AppMode, type MirrorSettings } from "../mirror/settings";
 
 export const SCHEMA_VERSION = 1;
@@ -30,6 +31,10 @@ export interface BoothSettings {
   language: Language;
   /** Default guest experience; an event may override it. */
   mode: AppMode;
+  /** What guests take home: the strip (default), a video, a GIF or a boomerang. */
+  experience: Experience;
+  /** Length of the video experience. */
+  videoSeconds: number;
   /** Skip the launcher on boot and start the last mode. */
   autoStartLastMode: boolean;
   mirror: MirrorSettings;
@@ -57,6 +62,8 @@ export const DEFAULT_SETTINGS: BoothSettings = {
   thanksText: "",
   language: "es",
   mode: "booth",
+  experience: "strip",
+  videoSeconds: 10,
   autoStartLastMode: false,
   mirror: DEFAULT_MIRROR,
 };
@@ -104,6 +111,8 @@ const RULES: { [K in keyof BoothSettings]: Rule } = {
   thanksText: text,
   language: oneOf("es", "en"),
   mode: (v) => (isAppMode(v) ? null : "must be booth or mirror"),
+  experience: (v) => (isExperience(v) ? null : "must be strip, video, gif or boomerang"),
+  videoSeconds: int(MIN_VIDEO_SECONDS, MAX_VIDEO_SECONDS),
   autoStartLastMode: bool,
   mirror: (v) => validateMirror(v)[0]?.message ?? null,
 };

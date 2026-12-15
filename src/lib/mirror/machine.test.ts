@@ -401,3 +401,82 @@ describe("session events for the stats", () => {
     expect(events(cool, run(cool, timer(cool)).s)).toEqual([]);
   });
 });
+
+describe("clip experiences", () => {
+  const clip = { jobId: 5, mediaId: 9, kind: "gif" as const, width: 480, height: 270, uploadId: 4 };
+  const clipConfig = (experience: "video" | "gif" | "boomerang" = "gif") => config({ experience, videoSeconds: 7 });
+
+  /** Plays the script until the plan asks for the (first) capture. */
+  function toRecording(experience: "video" | "gif" | "boomerang" = "gif") {
+    let s = run(attract(clipConfig(experience)), { type: "trigger" }).s;
+    const fx: MirrorEffect[] = [];
+    for (let i = 0; i < 4; i++) {
+      const r = run(s, timer(s));
+      s = r.s;
+      fx.push(...r.fx);
+    }
+    return { s, fx };
+  }
+
+  it("the strip config is unchanged by default", () => {
+    expect(config()).toMatchObject({ experience: "strip", videoSeconds: 10 });
+  });
+
+  it("the end of the countdown records one clip instead of a photo", () => {
+    const { s, fx } = toRecording("video");
+    expect(s.phase).toBe("recording");
+    expect(fx).toContainEqual({ type: "recordClip", kind: "video", seconds: 7, session: 1 });
+    expect(fx.some((f) => f.type === "capture")).toBe(false);
+  });
+
+  it("progress moves recording to processing and ignores stale phases", () => {
+    let { s } = toRecording();
+    s = run(s, { type: "clipProgress", session: s.session, phase: "recording", percent: 30 }).s;
+    expect([s.phase, s.clipProgress]).toEqual(["recording", 30]);
+    s = run(s, { type: "clipProgress", session: s.session, phase: "processing", percent: 5 }).s;
+    expect([s.phase, s.clipProgress]).toEqual(["processing", 5]);
+    expect(run(s, { type: "clipProgress", session: s.session, phase: "recording", percent: 90 }).s).toEqual(s);
+  });
+
+  it("a finished clip is revealed, skips printing, and then thanks the guest", () => {
+    const { s: rec } = toRecording();
+    const { s, fx } = run(rec, { type: "clipDone", session: rec.session, clip });
+    expect(s.phase).toBe("reveal");
+    expect(s.clip).toEqual(clip);
+    expect(fx.some((f) => f.type === "print" || f.type === "compose")).toBe(false);
+    expect(fx).toContainEqual({ type: "sound", cue: "success" });
+    expect(run(s, timer(s)).s.phase).toBe("thanks");
+  });
+
+  it("a failed clip shows the error and then returns to attract", () => {
+    const { s: rec } = toRecording();
+    const failed = run(rec, { type: "clipFailed", session: rec.session });
+    expect([failed.s.phase, failed.s.error]).toEqual(["error", "clip"]);
+    expect(run(failed.s, timer(failed.s)).s.phase).toBe("attract");
+  });
+
+  it("results of an older session are dropped", () => {
+    const { s } = toRecording();
+    expect(run(s, { type: "clipDone", session: s.session - 1, clip }).s).toEqual(s);
+    expect(run(s, { type: "clipFailed", session: s.session - 1 }).s).toEqual(s);
+  });
+
+  it("a reset mid-recording clears the timer so the runner can stop the job", () => {
+    const { s } = toRecording();
+    const r = run(s, { type: "reset" });
+    expect(r.s.phase).toBe("attract");
+    expect(r.fx).toContainEqual({ type: "clearTimer" });
+  });
+
+  it("session stats: a delivered clip completes with one shot and no prints; leaving mid-encode abandons", () => {
+    const { s: rec } = toRecording();
+    const reveal = run(rec, { type: "clipDone", session: rec.session, clip }).s;
+    const thanks = run(reveal, timer(reveal)).s;
+    expect(deriveMirrorSessionEvents(reveal, thanks)).toEqual([
+      { type: "finish", session: 1, payload: { outcome: "completed", errorKind: null, shotsTaken: 1, retakes: 0, printedCopies: 0 } },
+    ]);
+    const processing = run(rec, { type: "clipProgress", session: rec.session, phase: "processing", percent: 1 }).s;
+    const gone = run(processing, { type: "reset" }).s;
+    expect(deriveMirrorSessionEvents(processing, gone)).toMatchObject([{ type: "finish", payload: { outcome: "abandoned" } }]);
+  });
+});

@@ -4,6 +4,7 @@ import type { TKey } from "./i18n";
 import type { FinishPayload } from "./sessions";
 import { MAX_TEXT_CHARS, parseSettings, type BoothSettings } from "./settings";
 import { isAppMode, type AppMode } from "../mirror/settings";
+import { isExperience, MAX_VIDEO_SECONDS, MIN_VIDEO_SECONDS, type Experience } from "../media/clip";
 
 export const MAX_NAME_CHARS = 80;
 export const MAX_LIMIT = 1_000_000;
@@ -18,6 +19,9 @@ export interface Branding {
 export interface EventOverrides {
   /** Guest experience for this event; null uses the global default. */
   mode: AppMode | null;
+  /** What guests take home in this event; null uses the global default. */
+  experience: Experience | null;
+  videoSeconds: number | null;
   shotsPerSession: number | null;
   countdownSeconds: number | null;
   copies: number | null;
@@ -92,6 +96,9 @@ export interface EventForm {
   layoutId: string;
   /** "" (use the default), "booth" or "mirror". */
   mode: string;
+  /** "" (use the default), "strip", "video", "gif" or "boomerang". */
+  experience: string;
+  videoSeconds: string;
   shotsPerSession: string;
   countdownSeconds: string;
   copies: string;
@@ -115,6 +122,8 @@ export const emptyForm = (layoutId = ""): EventForm => ({
   endsAt: "",
   layoutId,
   mode: "",
+  experience: "",
+  videoSeconds: "",
   shotsPerSession: "",
   countdownSeconds: "",
   copies: "",
@@ -163,6 +172,8 @@ export function formToInput(f: EventForm): EventInput {
     layoutId: f.layoutId,
     overrides: {
       mode: isAppMode(f.mode) ? f.mode : null,
+      experience: isExperience(f.experience) ? f.experience : null,
+      videoSeconds: optInt(f.videoSeconds),
       shotsPerSession: optInt(f.shotsPerSession),
       countdownSeconds: optInt(f.countdownSeconds),
       copies: optInt(f.copies),
@@ -188,6 +199,8 @@ export function eventToForm(e: EventRecord): EventForm {
     endsAt: e.endsAt ?? "",
     layoutId: e.layoutId,
     mode: o.mode ?? "",
+    experience: o.experience ?? "",
+    videoSeconds: n(o.videoSeconds ?? null),
     shotsPerSession: n(o.shotsPerSession),
     countdownSeconds: n(o.countdownSeconds),
     copies: n(o.copies),
@@ -231,6 +244,7 @@ export function validateEventForm(f: EventForm): FormErrors {
   if (!errors.startsAt && !errors.endsAt && f.startsAt && f.endsAt && f.endsAt < f.startsAt) {
     errors.endsAt = { key: "errEndBeforeStart" };
   }
+  range("videoSeconds", MIN_VIDEO_SECONDS, MAX_VIDEO_SECONDS);
   range("shotsPerSession", 1, 8);
   range("countdownSeconds", 1, 10);
   range("copies", 1, 10);

@@ -178,6 +178,16 @@ export default function EventsScreen({ t, onChanged, onOpenStats, onClose }: Pro
               <option value="mirror">{t("modeMirror")}</option>
             </select>
           </Field>
+          <Field label={t("eventExperience")}>
+            <select value={form.experience} onChange={set("experience")}>
+              <option value="">{t("modeEventDefault")}</option>
+              <option value="strip">{t("experienceStrip")}</option>
+              <option value="video">{t("experienceVideo")}</option>
+              <option value="gif">{t("experienceGif")}</option>
+              <option value="boomerang">{t("experienceBoomerang")}</option>
+            </select>
+          </Field>
+          {limited("videoSeconds", "videoSeconds")}
           {limited("shotsPerSession", "shotsPerSession")}
           {limited("countdownSeconds", "countdownSeconds")}
           {limited("copies", "copies")}

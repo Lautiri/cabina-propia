@@ -2,6 +2,7 @@
 import type { PrintOutcome } from "../booth/controller";
 import type { MirrorEffect, MirrorEvent } from "./machine";
 import type { SoundCue } from "./script";
+import type { ClipKind, ClipPhase, ClipResult } from "../media/clip";
 
 export interface MirrorDeps {
   now(): number;
@@ -9,11 +10,19 @@ export interface MirrorDeps {
   compose(captureIds: number[]): Promise<number>;
   print(compositionId: number, copies: number): Promise<PrintOutcome>;
   playSound(cue: SoundCue): void;
+  recordClip?(
+    kind: ClipKind,
+    seconds: number,
+    onProgress: (phase: ClipPhase, percent: number) => void,
+    onQueued: (jobId: number) => void,
+  ): Promise<ClipResult>;
+  cancelClip?(jobId: number): Promise<unknown>;
 }
 
 export function createMirrorRunner(deps: MirrorDeps, send: (event: MirrorEvent) => void) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
+  let activeClip: number | null = null;
 
   const emit = (event: MirrorEvent) => {
     if (!disposed) send(event);
@@ -28,6 +37,11 @@ export function createMirrorRunner(deps: MirrorDeps, send: (event: MirrorEvent) 
       switch (fx.type) {
         case "clearTimer":
           clearTimer();
+          // Whoever was being recorded is gone (reset, error): stop the job instead of encoding for nobody.
+          if (activeClip !== null) {
+            void deps.cancelClip?.(activeClip)?.catch(() => undefined);
+            activeClip = null;
+          }
           break;
         case "setTimer":
           clearTimer();
@@ -45,6 +59,30 @@ export function createMirrorRunner(deps: MirrorDeps, send: (event: MirrorEvent) 
             () => emit({ type: "captureFailed", session: fx.session, now: deps.now() }),
           );
           break;
+        case "recordClip": {
+          if (!deps.recordClip) {
+            emit({ type: "clipFailed", session: fx.session, now: deps.now() });
+            break;
+          }
+          deps
+            .recordClip(
+              fx.kind,
+              fx.seconds,
+              (phase, percent) => emit({ type: "clipProgress", session: fx.session, phase, percent, now: deps.now() }),
+              (jobId) => (activeClip = jobId),
+            )
+            .then(
+              (clip) => {
+                activeClip = null;
+                emit({ type: "clipDone", session: fx.session, clip, now: deps.now() });
+              },
+              () => {
+                activeClip = null;
+                emit({ type: "clipFailed", session: fx.session, now: deps.now() });
+              },
+            );
+          break;
+        }
         case "compose":
           deps.compose(fx.captureIds).then(
             (compositionId) => emit({ type: "composeDone", session: fx.session, compositionId, now: deps.now() }),
