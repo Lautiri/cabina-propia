@@ -1,0 +1,328 @@
+//! Capture orchestrator: preview thread, still capture and bursts.
+//!
+//! The camera lives on a dedicated worker thread while previewing. Preview
+//! frames are downscaled, JPEG-encoded and pushed to a [`PreviewSink`] (a Tauri
+//! `Channel` in production). Back-pressure: at most [`MAX_IN_FLIGHT`] frames may
+//! be unacknowledged by the UI; further frames are dropped before encoding.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+
+use super::imaging::{encode_jpeg, preview_jpeg};
+use super::{CameraSource, CaptureError, CaptureResult, DeviceInfo, Frame, Resolution};
+use crate::db::Db;
+
+pub type CameraFactory = Arc<dyn Fn() -> Box<dyn CameraSource> + Send + Sync>;
+
+const MAX_IN_FLIGHT: usize = 2;
+/// If the UI never acks (hung webview), resume sending after this long.
+const ACK_TIMEOUT: Duration = Duration::from_secs(1);
+const MAX_CONSECUTIVE_ERRORS: u32 = 50;
+const PREVIEW_QUALITY: u8 = 75;
+const STILL_QUALITY: u8 = 95;
+const STILL_DEFAULT_RESOLUTION: Resolution = Resolution { width: 1280, height: 720 };
+const STILL_WARMUP_FRAMES: usize = 3;
+
+/// Destination for preview JPEGs. `send` returns `false` when the receiver is gone.
+pub trait PreviewSink: Send + Sync + 'static {
+    fn send(&self, jpeg: Vec<u8>) -> bool;
+}
+
+#[derive(Debug, Clone)]
+pub struct PreviewOptions {
+    pub device_id: String,
+    pub resolution: Resolution,
+    pub fps: u32,
+    pub mirror: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct CaptureRecord {
+    pub id: i64,
+    pub event_id: Option<i64>,
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+    pub kind: String,
+}
+
+enum Command {
+    Still(Sender<CaptureResult<Frame>>),
+    Stop,
+}
+
+struct PreviewHandle {
+    commands: Sender<Command>,
+    join: JoinHandle<()>,
+    in_flight: Arc<AtomicUsize>,
+    finished: Arc<AtomicBool>,
+}
+
+pub struct CaptureService {
+    factory: CameraFactory,
+    db: Db,
+    dir: PathBuf,
+    preview: Mutex<Option<PreviewHandle>>,
+    seq: AtomicU64,
+}
+
+impl CaptureService {
+    pub fn new(factory: CameraFactory, db: Db, captures_dir: PathBuf) -> Self {
+        Self { factory, db, dir: captures_dir, preview: Mutex::new(None), seq: AtomicU64::new(0) }
+    }
+
+    pub fn list_cameras(&self) -> CaptureResult<Vec<DeviceInfo>> {
+        let factory = self.factory.clone();
+        // Enumerate on a short-lived thread so COM state never leaks into callers.
+        std::thread::spawn(move || factory().list_devices())
+            .join()
+            .map_err(|_| CaptureError::Camera("camera enumeration panicked".into()))?
+    }
+
+    /// Starts (or restarts) the preview. Returns once the camera is open.
+    pub fn start_preview(&self, options: PreviewOptions, sink: Arc<dyn PreviewSink>) -> CaptureResult<()> {
+        self.stop_preview();
+        let (commands, command_rx) = mpsc::channel();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let finished = Arc::new(AtomicBool::new(false));
+        let worker = Worker {
+            factory: self.factory.clone(),
+            options,
+            sink,
+            commands: command_rx,
+            in_flight: in_flight.clone(),
+            finished: finished.clone(),
+        };
+        let join = std::thread::Builder::new()
+            .name("camera-preview".into())
+            .spawn(move || worker.run(ready_tx))?;
+        match ready_rx.recv() {
+            Ok(Ok(())) => {
+                *self.preview.lock().unwrap_or_else(|p| p.into_inner()) =
+                    Some(PreviewHandle { commands, join, in_flight, finished });
+                Ok(())
+            }
+            Ok(Err(e)) => {
+                let _ = join.join();
+                Err(e)
+            }
+            Err(_) => {
+                let _ = join.join();
+                Err(CaptureError::PreviewStopped)
+            }
+        }
+    }
+
+    pub fn stop_preview(&self) {
+        let handle = self.preview.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if let Some(h) = handle {
+            let _ = h.commands.send(Command::Stop);
+            let _ = h.join.join();
+        }
+    }
+
+    /// The UI calls this after rendering a preview frame.
+    pub fn ack_frame(&self) {
+        if let Some(h) = self.preview.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            let _ = h.in_flight.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| Some(n.saturating_sub(1)));
+        }
+    }
+
+    pub fn is_previewing(&self) -> bool {
+        self.preview
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .is_some_and(|h| !h.finished.load(Ordering::SeqCst))
+    }
+
+    /// Full-resolution still. Reuses the preview camera when running, otherwise
+    /// opens `device_id` (or the first device) just for this capture.
+    pub fn capture_still(&self, device_id: Option<&str>, event_id: Option<i64>) -> CaptureResult<CaptureRecord> {
+        self.with_grabber(device_id, |grab| {
+            let frame = grab()?;
+            self.save_frame(&frame, "still", event_id)
+        })
+    }
+
+    /// `n` stills spaced `interval_ms` apart (start to start). The camera is
+    /// opened once for the whole burst. Countdown is the caller's concern.
+    pub fn capture_burst(
+        &self,
+        device_id: Option<&str>,
+        event_id: Option<i64>,
+        n: u32,
+        interval_ms: u64,
+    ) -> CaptureResult<Vec<CaptureRecord>> {
+        if n == 0 {
+            return Err(CaptureError::InvalidArgument("burst needs at least 1 frame".into()));
+        }
+        self.with_grabber(device_id, |grab| {
+            let start = Instant::now();
+            let mut records = Vec::with_capacity(n as usize);
+            for i in 0..n {
+                let due = start + Duration::from_millis(interval_ms * u64::from(i));
+                if let Some(wait) = due.checked_duration_since(Instant::now()) {
+                    std::thread::sleep(wait);
+                }
+                let frame = grab()?;
+                records.push(self.save_frame(&frame, "burst", event_id)?);
+            }
+            Ok(records)
+        })
+    }
+
+    fn with_grabber<R: Send>(
+        &self,
+        device_id: Option<&str>,
+        f: impl FnOnce(&mut dyn FnMut() -> CaptureResult<Frame>) -> CaptureResult<R> + Send,
+    ) -> CaptureResult<R> {
+        let commands = {
+            let guard = self.preview.lock().unwrap_or_else(|p| p.into_inner());
+            guard.as_ref().filter(|h| !h.finished.load(Ordering::SeqCst)).map(|h| h.commands.clone())
+        };
+        if let Some(commands) = commands {
+            let mut grab = || {
+                let (tx, rx) = mpsc::channel();
+                commands.send(Command::Still(tx)).map_err(|_| CaptureError::PreviewStopped)?;
+                rx.recv().map_err(|_| CaptureError::PreviewStopped)?
+            };
+            return f(&mut grab);
+        }
+        // No preview: dedicated thread owns a temporary camera (COM-thread safe).
+        let factory = self.factory.clone();
+        std::thread::scope(|scope| {
+            scope
+                .spawn(move || {
+                    let mut camera = factory();
+                    let id = match device_id {
+                        Some(d) => d.to_string(),
+                        None => camera.list_devices()?.into_iter().next().ok_or(CaptureError::NoDevices)?.id,
+                    };
+                    camera.open(&id, STILL_DEFAULT_RESOLUTION, 30)?;
+                    for _ in 0..STILL_WARMUP_FRAMES {
+                        let _ = camera.next_frame();
+                    }
+                    let result = f(&mut || camera.capture_still());
+                    camera.close();
+                    result
+                })
+                .join()
+                .map_err(|_| CaptureError::Camera("capture thread panicked".into()))?
+        })
+    }
+
+    fn save_frame(&self, frame: &Frame, kind: &str, event_id: Option<i64>) -> CaptureResult<CaptureRecord> {
+        let jpeg = encode_jpeg(frame, STILL_QUALITY)?;
+        std::fs::create_dir_all(&self.dir)?;
+        let millis = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        let seq = self.seq.fetch_add(1, Ordering::SeqCst);
+        let path = self.dir.join(format!("{millis}_{seq}.jpg"));
+        // Write then rename so a crash never leaves a truncated JPEG under the final name.
+        let tmp = path.with_extension("jpg.part");
+        std::fs::write(&tmp, &jpeg)?;
+        std::fs::rename(&tmp, &path)?;
+        let path_str = path.to_string_lossy().into_owned();
+        let inserted = self.db.conn().execute(
+            "INSERT INTO captures (event_id, path, width, height, kind) VALUES (?1, ?2, ?3, ?4, ?5)",
+            (event_id, &path_str, frame.width, frame.height, kind),
+        );
+        match inserted {
+            Ok(_) => Ok(CaptureRecord {
+                id: self.db.conn().last_insert_rowid(),
+                event_id,
+                path: path_str,
+                width: frame.width,
+                height: frame.height,
+                kind: kind.to_string(),
+            }),
+            Err(e) => {
+                let _ = std::fs::remove_file(&path);
+                Err(CaptureError::Db(e.into()))
+            }
+        }
+    }
+}
+
+impl Drop for CaptureService {
+    fn drop(&mut self) {
+        self.stop_preview();
+    }
+}
+
+struct Worker {
+    factory: CameraFactory,
+    options: PreviewOptions,
+    sink: Arc<dyn PreviewSink>,
+    commands: Receiver<Command>,
+    in_flight: Arc<AtomicUsize>,
+    finished: Arc<AtomicBool>,
+}
+
+impl Worker {
+    fn run(self, ready: Sender<CaptureResult<()>>) {
+        let mut camera = (self.factory)();
+        let o = &self.options;
+        if let Err(e) = camera.open(&o.device_id, o.resolution, o.fps) {
+            self.finished.store(true, Ordering::SeqCst);
+            let _ = ready.send(Err(e));
+            return;
+        }
+        let _ = ready.send(Ok(()));
+        self.stream(camera.as_mut());
+        camera.close();
+        self.finished.store(true, Ordering::SeqCst);
+    }
+
+    fn stream(&self, camera: &mut dyn CameraSource) {
+        let mut errors = 0u32;
+        let mut last_sent = Instant::now();
+        loop {
+            match self.commands.try_recv() {
+                Ok(Command::Stop) | Err(TryRecvError::Disconnected) => return,
+                Ok(Command::Still(reply)) => {
+                    let _ = reply.send(camera.capture_still());
+                    continue;
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+            let frame = match camera.next_frame() {
+                Ok(f) => {
+                    errors = 0;
+                    f
+                }
+                Err(_) => {
+                    errors += 1;
+                    if errors >= MAX_CONSECUTIVE_ERRORS {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                }
+            };
+            if self.in_flight.load(Ordering::SeqCst) >= MAX_IN_FLIGHT {
+                if last_sent.elapsed() < ACK_TIMEOUT {
+                    continue; // UI is behind: drop this frame before spending CPU on it.
+                }
+                self.in_flight.store(0, Ordering::SeqCst);
+            }
+            let Ok(jpeg) = preview_jpeg(&frame, self.options.mirror, PREVIEW_QUALITY) else { continue };
+            // Count before sending: the UI may ack before `send` returns.
+            self.in_flight.fetch_add(1, Ordering::SeqCst);
+            if !self.sink.send(jpeg) {
+                return;
+            }
+            last_sent = Instant::now();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

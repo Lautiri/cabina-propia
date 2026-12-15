@@ -40,3 +40,16 @@ nokhwa = { version = "0.10.11", default-features = false, features = ["input-msm
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+# Image resize/JPEG encoding is on the 30 fps preview path; keep it fast in dev builds too.
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.zune-core]
+opt-level = 3
+[profile.dev.package.moxcms]
+opt-level = 3
+# Generic image code (resize) is instantiated in this crate, so it needs optimization too.
+[profile.dev.package.cabina-propia]
+opt-level = 2
