@@ -237,3 +237,28 @@ fn burst_rejects_zero_frames() {
     let (svc, ..) = setup((64, 36));
     assert!(svc.capture_burst(None, None, 0, 10).is_err());
 }
+
+struct CountTap(std::sync::atomic::AtomicUsize);
+
+impl FrameTap for CountTap {
+    fn on_frame(&self, frame: &Frame) {
+        assert_eq!((frame.width, frame.height), (1280, 720), "the tap sees the raw, unmirrored frame");
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn frame_tap_sees_frames_without_opening_the_camera_again() {
+    let (svc, st, ..) = setup((64, 64));
+    let tap = Arc::new(CountTap(Default::default()));
+    svc.set_frame_tap(Some(tap.clone()));
+    // Even with a UI that never acks (frames dropped before encoding), the tap keeps observing.
+    svc.start_preview(opts(true), Arc::new(CollectSink::default())).unwrap();
+    assert!(wait_for(|| tap.0.load(Ordering::SeqCst) > 8, 5000));
+    assert_eq!(st.opens.load(Ordering::SeqCst), 1);
+    svc.set_frame_tap(None);
+    let seen = tap.0.load(Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(tap.0.load(Ordering::SeqCst) <= seen + 1, "removing the tap while previewing stops delivery");
+    svc.stop_preview();
+}

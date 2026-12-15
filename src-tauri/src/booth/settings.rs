@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::mirror::{AppMode, MirrorSettings};
 use crate::db::{Db, DbError};
 use crate::printing::queue::{calibration_key, SETTING_OVERSCAN_PCT};
 use crate::printing::Calibration;
@@ -36,6 +37,11 @@ pub struct BoothSettings {
     pub welcome_text: String,
     pub thanks_text: String,
     pub language: String,
+    /// Default guest experience; an event may override it.
+    pub mode: AppMode,
+    /// Skip the launcher on boot and start the last mode (kiosk reboot-safe).
+    pub auto_start_last_mode: bool,
+    pub mirror: MirrorSettings,
 }
 
 impl Default for BoothSettings {
@@ -61,6 +67,9 @@ impl Default for BoothSettings {
             welcome_text: String::new(),
             thanks_text: String::new(),
             language: "es".into(),
+            mode: AppMode::default(),
+            auto_start_last_mode: false,
+            mirror: MirrorSettings::default(),
         }
     }
 }
@@ -133,6 +142,7 @@ impl BoothSettings {
         if !matches!(self.language.as_str(), "es" | "en") {
             bad("language", "must be es or en");
         }
+        self.mirror.validate_into(&mut issues);
         if issues.is_empty() { Ok(()) } else { Err(issues) }
     }
 }
@@ -226,6 +236,32 @@ mod tests {
         let bad = BoothSettings { copies: 99, ..Default::default() };
         assert!(matches!(save(&db, &bad), Err(SettingsError::Invalid(_))));
         assert_eq!(load(&db), s, "a rejected save must not overwrite the stored value");
+    }
+
+    #[test]
+    fn mode_and_launcher_defaults_keep_the_booth_behaviour() {
+        let d = BoothSettings::default();
+        assert_eq!(d.mode, AppMode::Booth);
+        assert!(!d.auto_start_last_mode);
+        let old: BoothSettings = serde_json::from_str(r#"{"countdownSeconds":4}"#).unwrap();
+        assert_eq!((old.mode, old.mirror), (AppMode::Booth, MirrorSettings::default()), "settings stored before the mirror existed still load");
+    }
+
+    #[test]
+    fn mirror_problems_are_reported_with_their_own_field_names() {
+        let mut s = BoothSettings::default();
+        s.mirror.sources.clear();
+        s.copies = 0;
+        assert_eq!(fields(&s), vec!["copies", "mirror.sources"]);
+    }
+
+    #[test]
+    fn mirror_mode_and_auto_start_roundtrip() {
+        let db = Db::open_in_memory().unwrap();
+        let mut s = BoothSettings { mode: AppMode::Mirror, auto_start_last_mode: true, ..Default::default() };
+        s.mirror.cooldown_seconds = 20;
+        save(&db, &s).unwrap();
+        assert_eq!(load(&db), s);
     }
 
     #[test]

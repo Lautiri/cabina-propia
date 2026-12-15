@@ -29,6 +29,14 @@ const STILL_QUALITY: u8 = 95;
 const STILL_DEFAULT_RESOLUTION: Resolution = Resolution { width: 1280, height: 720 };
 const STILL_WARMUP_FRAMES: usize = 3;
 
+/// Observes every decoded preview frame (presence detection). Called on the preview thread, so it must be cheap
+/// and must rate-limit itself; it never opens the camera again.
+pub trait FrameTap: Send + Sync + 'static {
+    fn on_frame(&self, frame: &Frame);
+}
+
+pub type TapSlot = Arc<Mutex<Option<Arc<dyn FrameTap>>>>;
+
 /// Destination for preview JPEGs. `send` returns `false` when the receiver is gone.
 pub trait PreviewSink: Send + Sync + 'static {
     fn send(&self, jpeg: Vec<u8>) -> bool;
@@ -65,6 +73,7 @@ struct PreviewHandle {
 }
 
 pub struct CaptureService {
+    tap: TapSlot,
     factory: CameraFactory,
     db: Db,
     dir: PathBuf,
@@ -74,7 +83,7 @@ pub struct CaptureService {
 
 impl CaptureService {
     pub fn new(factory: CameraFactory, db: Db, captures_dir: PathBuf) -> Self {
-        Self { factory, db, dir: captures_dir, preview: Mutex::new(None), seq: AtomicU64::new(0) }
+        Self { tap: TapSlot::default(), factory, db, dir: captures_dir, preview: Mutex::new(None), seq: AtomicU64::new(0) }
     }
 
     pub fn list_cameras(&self) -> CaptureResult<Vec<DeviceInfo>> {
@@ -96,6 +105,7 @@ impl CaptureService {
             factory: self.factory.clone(),
             options,
             sink,
+            tap: self.tap.clone(),
             commands: command_rx,
             in_flight: in_flight.clone(),
             finished: finished.clone(),
@@ -133,6 +143,11 @@ impl CaptureService {
         if let Some(h) = self.preview.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
             let _ = h.in_flight.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| Some(n.saturating_sub(1)));
         }
+    }
+
+    /// Installs (or removes) the observer fed with every preview frame, including while it is already running.
+    pub fn set_frame_tap(&self, tap: Option<Arc<dyn FrameTap>>) {
+        *self.tap.lock().unwrap_or_else(|p| p.into_inner()) = tap;
     }
 
     pub fn is_previewing(&self) -> bool {
@@ -261,6 +276,7 @@ struct Worker {
     factory: CameraFactory,
     options: PreviewOptions,
     sink: Arc<dyn PreviewSink>,
+    tap: TapSlot,
     commands: Receiver<Command>,
     in_flight: Arc<AtomicUsize>,
     finished: Arc<AtomicBool>,
@@ -307,6 +323,10 @@ impl Worker {
                     continue;
                 }
             };
+            let tap = self.tap.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            if let Some(tap) = tap {
+                tap.on_frame(&frame);
+            }
             if self.in_flight.load(Ordering::SeqCst) >= MAX_IN_FLIGHT {
                 if last_sent.elapsed() < ACK_TIMEOUT {
                     continue; // UI is behind: drop this frame before spending CPU on it.

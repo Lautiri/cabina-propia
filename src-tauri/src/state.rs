@@ -16,6 +16,8 @@ use crate::printing::PrinterBackend;
 use crate::uploads::http::{HttpOptions as UploadHttpOptions, HttpUploadProvider};
 use crate::uploads::queue::{UploadConfig, UploadQueue, UploadWorker};
 use crate::uploads::reader::FsReader;
+use crate::trigger::serial::SystemSerialOpener;
+use crate::trigger::service::TriggerService;
 
 /// Optional per-event copies cap; absent means unlimited.
 pub const SETTING_COPIES_LIMIT: &str = "print.copies_limit_per_event";
@@ -30,6 +32,7 @@ pub struct AppState {
     pub design: Arc<DesignService>,
     pub secrets: Arc<dyn SecretStore>,
     pub uploads: Arc<UploadQueue>,
+    pub triggers: Arc<TriggerService>,
     printing_backend: Arc<dyn PrinterBackend>,
     _print_worker: PrintWorker,
     _upload_worker: UploadWorker,
@@ -73,7 +76,8 @@ impl AppState {
             eprintln!("upload queue recovery failed: {e}");
         }
         let _upload_worker = UploadWorker::spawn(uploads.clone());
-        Self { db, capture, compositions, layouts_dir: Some(layouts_dir), printing, events, design, secrets, uploads, printing_backend: printer_backend, _print_worker, _upload_worker }
+        let triggers = Arc::new(TriggerService::new(capture.clone(), Arc::new(SystemSerialOpener)));
+        Self { db, capture, compositions, layouts_dir: Some(layouts_dir), printing, events, design, secrets, uploads, triggers, printing_backend: printer_backend, _print_worker, _upload_worker }
     }
 }
 

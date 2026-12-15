@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::booth::mirror::AppMode;
 use crate::booth::settings::{BoothSettings, ValidationIssue, MAX_TEXT_CHARS};
 
 pub const MAX_NAME_CHARS: usize = 80;
@@ -45,6 +46,8 @@ pub struct Branding {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct EventOverrides {
+    /// Guest experience for this event; `None` uses the global default.
+    pub mode: Option<AppMode>,
     pub shots_per_session: Option<u32>,
     pub countdown_seconds: Option<u32>,
     pub copies: Option<u32>,
@@ -232,6 +235,9 @@ pub fn effective_settings(global: &BoothSettings, event: Option<&Event>) -> Effe
     if !ev.layout_id.trim().is_empty() {
         s.layout_id = ev.layout_id.clone();
     }
+    if let Some(v) = o.mode {
+        s.mode = v;
+    }
     if let Some(v) = o.shots_per_session {
         s.shots_per_session = v;
     }
@@ -344,6 +350,16 @@ mod tests {
     fn merge_keeps_global_layout_when_the_event_has_none() {
         let g = BoothSettings { layout_id: "10X15-13".into(), ..Default::default() };
         assert_eq!(effective_settings(&g, Some(&event(EventOverrides::default(), ""))).settings.layout_id, "10X15-13");
+    }
+
+    #[test]
+    fn the_event_mode_overrides_the_global_default() {
+        let g = BoothSettings { mode: AppMode::Booth, ..Default::default() };
+        let o = EventOverrides { mode: Some(AppMode::Mirror), ..Default::default() };
+        assert_eq!(effective_settings(&g, Some(&event(o, "10X15-1"))).settings.mode, AppMode::Mirror);
+        assert_eq!(effective_settings(&g, Some(&event(EventOverrides::default(), "10X15-1"))).settings.mode, AppMode::Booth);
+        let g = BoothSettings { mode: AppMode::Mirror, ..Default::default() };
+        assert_eq!(effective_settings(&g, None).settings.mode, AppMode::Mirror);
     }
 
     #[test]

@@ -14,6 +14,7 @@ pub mod design;
 pub mod events;
 pub mod print;
 pub mod settings;
+pub mod trigger;
 pub mod uploads;
 
 pub const SETTING_PREVIEW_MIRROR: &str = "preview.mirror";
