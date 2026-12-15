@@ -1,0 +1,85 @@
+use std::sync::Arc;
+
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::State;
+
+use super::{resolve_preview_options, CommandError, StartPreviewArgs};
+use crate::capture::service::{CaptureRecord, CaptureService, PreviewSink};
+use crate::capture::DeviceInfo;
+use crate::state::AppState;
+
+/// Pushes raw JPEG bytes through a Tauri channel (no base64, no polling).
+struct ChannelSink(Channel<InvokeResponseBody>);
+
+impl PreviewSink for ChannelSink {
+    fn send(&self, jpeg: Vec<u8>) -> bool {
+        self.0.send(InvokeResponseBody::Raw(jpeg)).is_ok()
+    }
+}
+
+/// Camera calls block (device I/O, joins), so they never run on the async runtime threads.
+async fn blocking<T: Send + 'static>(
+    svc: Arc<CaptureService>,
+    f: impl FnOnce(&CaptureService) -> Result<T, crate::capture::CaptureError> + Send + 'static,
+) -> Result<T, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || f(&svc))
+        .await
+        .map_err(|e| CommandError(e.to_string()))?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn list_cameras(state: State<'_, AppState>) -> Result<Vec<DeviceInfo>, CommandError> {
+    blocking(state.capture.clone(), |s| s.list_cameras()).await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn start_preview(
+    state: State<'_, AppState>,
+    device_id: String,
+    width: Option<u32>,
+    height: Option<u32>,
+    fps: Option<u32>,
+    mirror: Option<bool>,
+    on_frame: Channel<InvokeResponseBody>,
+) -> Result<(), CommandError> {
+    let options = resolve_preview_options(&state.db, StartPreviewArgs { device_id, width, height, fps, mirror })?;
+    let sink: Arc<dyn PreviewSink> = Arc::new(ChannelSink(on_frame));
+    blocking(state.capture.clone(), move |s| s.start_preview(options, sink)).await
+}
+
+/// The UI acknowledges each rendered frame; unacked frames cap the preview rate.
+#[tauri::command]
+pub fn preview_ack(state: State<'_, AppState>) {
+    state.capture.ack_frame();
+}
+
+#[tauri::command]
+pub async fn stop_preview(state: State<'_, AppState>) -> Result<(), CommandError> {
+    blocking(state.capture.clone(), |s| {
+        s.stop_preview();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn capture_still(
+    state: State<'_, AppState>,
+    device_id: Option<String>,
+    event_id: Option<i64>,
+) -> Result<CaptureRecord, CommandError> {
+    blocking(state.capture.clone(), move |s| s.capture_still(device_id.as_deref(), event_id)).await
+}
+
+#[tauri::command]
+pub async fn capture_burst(
+    state: State<'_, AppState>,
+    count: u32,
+    interval_ms: u64,
+    device_id: Option<String>,
+    event_id: Option<i64>,
+) -> Result<Vec<CaptureRecord>, CommandError> {
+    blocking(state.capture.clone(), move |s| s.capture_burst(device_id.as_deref(), event_id, count, interval_ms)).await
+}

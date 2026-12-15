@@ -1,16 +1,48 @@
-pub mod db;
 pub mod capture;
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+pub mod commands;
+pub mod db;
+pub mod state;
+
+use tauri::Manager;
+
+use crate::capture::service::CameraFactory;
+use crate::db::Db;
+use crate::state::AppState;
+
+#[cfg(windows)]
+fn camera_factory() -> CameraFactory {
+    state::hardware_camera_factory()
+}
+
+/// Non-Windows builds (CI, dev on other OSes) run against the fake camera.
+#[cfg(not(windows))]
+fn camera_factory() -> CameraFactory {
+    use crate::capture::fake::{FakeCamera, FakeState};
+    let st = FakeState::new(crate::capture::Resolution { width: 1920, height: 1080 });
+    std::sync::Arc::new(move || Box::new(FakeCamera::new(st.clone())))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+            let db = Db::open(&data_dir.join("cabina.db"))?;
+            app.manage(AppState::new(db, camera_factory(), data_dir.join("captures")));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::camera::list_cameras,
+            commands::camera::start_preview,
+            commands::camera::preview_ack,
+            commands::camera::stop_preview,
+            commands::camera::capture_still,
+            commands::camera::capture_burst,
+            commands::settings::get_setting,
+            commands::settings::set_setting,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
