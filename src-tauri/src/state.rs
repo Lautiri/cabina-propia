@@ -38,10 +38,14 @@ pub struct AppState {
     pub triggers: Arc<TriggerService>,
     pub media: Arc<MediaQueue>,
     pub thumbs: Arc<crate::manual::thumbs::ThumbPool>,
+    pub fleet: Arc<crate::fleet::service::FleetAgent>,
+    /// Camera health as reported by the UI (heartbeat input).
+    pub fleet_camera: Arc<std::sync::Mutex<Option<bool>>>,
     printing_backend: Arc<dyn PrinterBackend>,
     _print_worker: PrintWorker,
     _upload_worker: UploadWorker,
     _media_worker: MediaWorker,
+    _fleet_worker: crate::fleet::service::FleetWorker,
 }
 
 impl AppState {
@@ -111,7 +115,24 @@ impl AppState {
         let thumbs_dir = compositions_dir.parent().map(|p| p.join("thumbs")).unwrap_or_else(|| PathBuf::from("thumbs"));
         let thumb_cap = db.get_setting::<u64>(crate::manual::thumbs::SETTING_MAX_BYTES).ok().flatten().unwrap_or(crate::manual::thumbs::DEFAULT_MAX_BYTES);
         let thumbs = Arc::new(crate::manual::thumbs::ThumbPool::new(Arc::new(crate::manual::thumbs::ThumbCache::new(thumbs_dir, thumb_cap)), 2, 256));
-        Self { db, capture, compositions, layouts_dir: Some(layouts_dir), printing, events, design, secrets, uploads, triggers, media, thumbs, printing_backend: printer_backend, _print_worker, _upload_worker, _media_worker }
+        let fleet_camera = Arc::new(std::sync::Mutex::new(None));
+        let fleet = {
+            use crate::fleet::payload::{BackendPrinter, DbQueues, Probes, ReportedCamera, VolumeDisk};
+            let preview = capture.clone();
+            let probes = Probes {
+                camera: Arc::new(ReportedCamera { previewing: Arc::new(move || preview.is_previewing()), reported: fleet_camera.clone() }),
+                printer: Arc::new(BackendPrinter { db: db.clone(), backend: printer_backend.clone() }),
+                disk: Arc::new(VolumeDisk { dir: compositions_dir.clone(), disk: Arc::new(SystemDisk) }),
+                queues: Arc::new(DbQueues(db.clone())),
+            };
+            let provider = Arc::new(crate::fleet::http::HttpFleetProvider::new(db.clone(), secrets.clone(), HttpOptions::default()));
+            let actions = Arc::new(crate::fleet::actions::AppActions { events: events.clone(), design: design.clone(), uploads: uploads.clone() });
+            let store = crate::fleet::store::Store::new(db.clone(), Arc::new(SystemClock));
+            let lock = crate::fleet::commands::GuestLock::load(db.clone());
+            Arc::new(crate::fleet::service::FleetAgent::new(db.clone(), store, provider, probes, actions, events.clone(), lock, env!("CARGO_PKG_VERSION")))
+        };
+        let _fleet_worker = crate::fleet::service::FleetWorker::spawn(fleet.clone());
+        Self { db, capture, compositions, layouts_dir: Some(layouts_dir), printing, events, design, secrets, uploads, triggers, media, thumbs, fleet, fleet_camera, printing_backend: printer_backend, _print_worker, _upload_worker, _media_worker, _fleet_worker }
     }
 }
 

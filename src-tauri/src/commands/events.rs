@@ -80,6 +80,9 @@ pub fn get_effective_settings(state: State<'_, AppState>) -> Result<EffectiveSet
     Ok(state.events.effective_settings()?)
 }
 
+/// Stable code when the fleet panel parked this booth (`lock_guest_flow`).
+pub const FLEET_LOCKED: &str = "fleet_locked";
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartGate {
@@ -90,6 +93,9 @@ pub struct StartGate {
 
 #[tauri::command]
 pub fn get_start_gate(state: State<'_, AppState>) -> Result<StartGate, CommandError> {
+    if state.fleet.lock.is_locked() {
+        return Ok(StartGate { allowed: false, reason: Some(FLEET_LOCKED.into()) });
+    }
     match state.events.start_gate() {
         Ok(()) => Ok(StartGate { allowed: true, reason: None }),
         Err(EventError::Limit(code)) => Ok(StartGate { allowed: false, reason: Some(code.code().into()) }),
@@ -99,6 +105,9 @@ pub fn get_start_gate(state: State<'_, AppState>) -> Result<StartGate, CommandEr
 
 #[tauri::command]
 pub fn start_session(state: State<'_, AppState>) -> Result<SessionRecord, CommandError> {
+    if state.fleet.lock.is_locked() {
+        return Err(CommandError(format!("[{FLEET_LOCKED}] el panel bloqueó el flujo de invitados")));
+    }
     Ok(state.events.start_session()?)
 }
 

@@ -5,6 +5,7 @@ pub mod compositor;
 pub mod db;
 pub mod design_api;
 pub mod events;
+pub mod fleet;
 pub mod manual;
 pub mod media;
 pub mod printing;
@@ -140,6 +141,10 @@ pub fn run() {
             commands::manual::manual_list_actions,
             commands::media::read_media_file,
             commands::media::get_media_share,
+            commands::fleet::fleet_report_state,
+            commands::fleet::get_fleet_status,
+            commands::fleet::set_fleet_label,
+            commands::fleet::fleet_sync_now,
             commands::trigger::start_triggers,
             commands::trigger::stop_triggers,
             commands::trigger::trigger_key,
