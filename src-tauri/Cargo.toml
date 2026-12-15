@@ -55,3 +55,9 @@ opt-level = 3
 # Generic image code (resize) is instantiated in this crate, so it needs optimization too.
 [profile.dev.package.cabina-propia]
 opt-level = 2
+[profile.dev.package.fast_image_resize]
+opt-level = 3
+
+[profile.dev]
+# Keeps target/ small: full debuginfo filled the disk on the dev machine.
+debug = "line-tables-only"

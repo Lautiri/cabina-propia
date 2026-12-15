@@ -103,3 +103,12 @@ describe("startPreview", () => {
     expect(onFrame).not.toHaveBeenCalled();
   });
 });
+
+describe("recent captures", () => {
+  it("asks for the latest captures", async () => {
+    invoke.mockResolvedValueOnce([{ id: 2 }]);
+    const { listRecentCaptures } = await import("./camera");
+    expect(await listRecentCaptures(3)).toEqual([{ id: 2 }]);
+    expect(invoke).toHaveBeenCalledWith("list_recent_captures", { limit: 3 });
+  });
+});

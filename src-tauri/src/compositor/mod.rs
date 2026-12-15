@@ -3,6 +3,7 @@
 pub mod grading;
 pub mod layout;
 pub mod render;
+pub mod service;
 pub mod text;
 
 pub use render::{compose, render, ComposeError, ComposeOptions, Photo, Rendered, TextItem};

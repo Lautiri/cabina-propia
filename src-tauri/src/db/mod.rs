@@ -55,7 +55,7 @@ mod tests {
     fn open_in_memory_applies_all_migrations() {
         let db = Db::open_in_memory().unwrap();
         let conn = db.conn();
-        for table in ["events", "captures", "print_jobs", "uploads", "settings"] {
+        for table in ["events", "captures", "print_jobs", "uploads", "settings", "compositions"] {
             let n: i64 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
@@ -81,7 +81,7 @@ mod tests {
     fn tables_have_timestamps() {
         let db = Db::open_in_memory().unwrap();
         let conn = db.conn();
-        for table in ["events", "captures", "print_jobs", "uploads", "settings"] {
+        for table in ["events", "captures", "print_jobs", "uploads", "settings", "compositions"] {
             let cols: Vec<String> = conn
                 .prepare(&format!("PRAGMA table_info({table})"))
                 .unwrap()

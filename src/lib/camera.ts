@@ -74,3 +74,6 @@ export async function startPreview(
     await invoke("stop_preview");
   };
 }
+
+/** Most recent captures first. */
+export const listRecentCaptures = (limit: number) => invoke<CaptureRecord[]>("list_recent_captures", { limit });

@@ -8,6 +8,7 @@ use crate::capture::{CaptureError, Resolution};
 use crate::db::{Db, DbError};
 
 pub mod camera;
+pub mod compositor;
 pub mod settings;
 
 pub const SETTING_PREVIEW_MIRROR: &str = "preview.mirror";
@@ -34,6 +35,23 @@ impl From<DbError> for CommandError {
     fn from(e: DbError) -> Self {
         Self(e.to_string())
     }
+}
+
+/// Latest captures, newest first.
+pub fn recent_captures(db: &Db, limit: u32) -> Result<Vec<crate::capture::service::CaptureRecord>, DbError> {
+    let conn = db.conn();
+    let mut stmt = conn.prepare("SELECT id, event_id, path, width, height, kind FROM captures ORDER BY id DESC LIMIT ?1")?;
+    let rows = stmt.query_map([limit], |r| {
+        Ok(crate::capture::service::CaptureRecord {
+            id: r.get(0)?,
+            event_id: r.get(1)?,
+            path: r.get(2)?,
+            width: r.get(3)?,
+            height: r.get(4)?,
+            kind: r.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 #[derive(Debug, Default, Deserialize)]

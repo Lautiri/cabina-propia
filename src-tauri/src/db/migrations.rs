@@ -55,6 +55,22 @@ CREATE TABLE settings (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+"#,
+r#"
+CREATE TABLE compositions (
+    id           INTEGER PRIMARY KEY,
+    event_id     INTEGER REFERENCES events(id) ON DELETE SET NULL,
+    layout_id    TEXT NOT NULL,
+    capture_ids  TEXT NOT NULL,
+    options      TEXT NOT NULL,
+    path         TEXT NOT NULL,
+    preview_path TEXT NOT NULL,
+    width        INTEGER NOT NULL,
+    height       INTEGER NOT NULL,
+    created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_compositions_event ON compositions(event_id);
 "#];
 
 pub fn schema_version(conn: &Connection) -> Result<u32, DbError> {

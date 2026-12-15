@@ -31,7 +31,13 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
             let db = Db::open(&data_dir.join("cabina.db"))?;
-            app.manage(AppState::new(db, camera_factory(), data_dir.join("captures")));
+            app.manage(AppState::new(
+                db,
+                camera_factory(),
+                data_dir.join("captures"),
+                data_dir.join("compositions"),
+                data_dir.join("layouts"),
+            ));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -41,6 +47,9 @@ pub fn run() {
             commands::camera::stop_preview,
             commands::camera::capture_still,
             commands::camera::capture_burst,
+            commands::compositor::list_layouts,
+            commands::compositor::list_recent_captures,
+            commands::compositor::compose_strip,
             commands::settings::get_setting,
             commands::settings::set_setting,
         ])
