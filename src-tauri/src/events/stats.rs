@@ -52,6 +52,13 @@ pub struct Stats {
     pub print_jobs_failed: u32,
     /// Extra attempts beyond the first, summed over all jobs.
     pub print_retries: u32,
+    /// Drive uploads: finished, waiting (queued/uploading/completing) and failed.
+    #[serde(default)]
+    pub uploads_done: u32,
+    #[serde(default)]
+    pub uploads_pending: u32,
+    #[serde(default)]
+    pub uploads_failed: u32,
     /// Average duration of completed sessions.
     pub avg_session_seconds: Option<f64>,
     /// Sessions started per local hour of day (24 entries).
@@ -96,6 +103,16 @@ pub(crate) fn prints_sql(scope: Scope) -> String {
                 COALESCE(SUM(state = 'failed'), 0),
                 COALESCE(SUM(MAX(attempts - 1, 0)), 0)
          FROM print_jobs {}",
+        scope.filter("")
+    )
+}
+
+pub(crate) fn uploads_sql(scope: Scope) -> String {
+    format!(
+        "SELECT COALESCE(SUM(state = 'done'), 0),
+                COALESCE(SUM(state IN ('queued', 'uploading', 'completing')), 0),
+                COALESCE(SUM(state = 'failed'), 0)
+         FROM uploads {}",
         scope.filter("")
     )
 }
@@ -150,6 +167,8 @@ pub fn compute(conn: &Connection, scope: Scope, tz_offset_minutes: i32, paper_ro
     if failed > 0 {
         errors_by_kind.insert("print".into(), failed);
     }
+    let (uploads_done, uploads_pending, uploads_failed): (u32, u32, u32) =
+        conn.query_row(&uploads_sql(scope), params![ev], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     let captures_total: u32 = conn.query_row(&captures_sql(scope), params![ev], |r| r.get(0))?;
 
     let (paper_rolls_used, paper_rolls_needed) = if paper_roll_size == 0 {
@@ -171,6 +190,9 @@ pub fn compute(conn: &Connection, scope: Scope, tz_offset_minutes: i32, paper_ro
         print_jobs_done: done,
         print_jobs_failed: failed,
         print_retries: retries,
+        uploads_done,
+        uploads_pending,
+        uploads_failed,
         avg_session_seconds: avg,
         hourly,
         peak_hour,
@@ -241,6 +263,24 @@ mod tests {
             capture(&db, e);
         }
         db
+    }
+
+    fn upload(db: &Db, event: Option<i64>, state: &str) {
+        db.conn().execute("INSERT INTO uploads (event_id, state) VALUES (?1, ?2)", params![event, state]).unwrap();
+    }
+
+    #[test]
+    fn uploads_are_counted_per_event_and_globally() {
+        let db = seeded();
+        for (e, st) in [(Some(1), "done"), (Some(1), "done"), (Some(1), "queued"), (Some(1), "uploading"), (Some(1), "completing"), (Some(1), "failed"), (Some(1), "cancelled"), (Some(2), "done"), (None, "queued")] {
+            upload(&db, e, st);
+        }
+        let s = ev1(&db);
+        assert_eq!((s.uploads_done, s.uploads_pending, s.uploads_failed), (2, 3, 1), "cancelled uploads count nowhere");
+        let g = compute(&db.conn(), Scope::Global, 0, 700).unwrap();
+        assert_eq!((g.uploads_done, g.uploads_pending, g.uploads_failed), (3, 4, 1));
+        let none = compute(&db.conn(), Scope::Event(2), 0, 700).unwrap();
+        assert_eq!((none.uploads_done, none.uploads_pending), (1, 0));
     }
 
     fn ev1(db: &Db) -> Stats {

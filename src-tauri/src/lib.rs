@@ -7,6 +7,7 @@ pub mod design_api;
 pub mod events;
 pub mod printing;
 pub mod state;
+pub mod uploads;
 
 use tauri::Manager;
 
@@ -100,6 +101,13 @@ pub fn run() {
             commands::design::generate_design,
             commands::design::cancel_generation,
             commands::design::pre_event_check,
+            commands::uploads::subscribe_upload_events,
+            commands::uploads::list_uploads,
+            commands::uploads::get_upload_counts,
+            commands::uploads::cancel_upload,
+            commands::uploads::retry_upload,
+            commands::uploads::retry_uploads_now,
+            commands::uploads::get_share_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

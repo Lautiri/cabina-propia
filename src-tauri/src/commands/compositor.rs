@@ -43,10 +43,19 @@ pub async fn compose_strip(
         request.overlay_path = state.design.active_overlay_path();
     }
     let svc = state.compositions.clone();
-    tauri::async_runtime::spawn_blocking(move || svc.compose_strip(&request))
-        .await
-        .map_err(|e| CommandError(e.to_string()))?
-        .map_err(|e| CommandError(e.to_string()))
+    let uploads = state.uploads.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let record = svc.compose_strip(&request)?;
+        // Queued before returning so the Thanks screen finds the upload; hashing a strip is quick and
+        // the transfer itself happens on the upload worker. A failure here never blocks the guest.
+        if let Err(e) = uploads.auto_enqueue_strip(record.id) {
+            eprintln!("could not queue the strip upload: {e}");
+        }
+        Ok::<_, crate::compositor::service::CompositionError>(record)
+    })
+    .await
+    .map_err(|e| CommandError(e.to_string()))?
+    .map_err(|e| CommandError(e.to_string()))
 }
 
 #[derive(Debug, Serialize)]

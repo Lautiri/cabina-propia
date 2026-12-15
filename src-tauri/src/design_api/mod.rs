@@ -12,7 +12,7 @@ pub mod secret;
 pub mod service;
 
 #[cfg(test)]
-mod testserver;
+pub(crate) mod testserver;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

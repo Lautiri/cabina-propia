@@ -13,6 +13,9 @@ use crate::design_api::service::{DesignService, HttpProvider};
 use crate::events::service::EventService;
 use crate::printing::queue::{PrintQueue, PrintWorker, QueueConfig, SystemClock};
 use crate::printing::PrinterBackend;
+use crate::uploads::http::{HttpOptions as UploadHttpOptions, HttpUploadProvider};
+use crate::uploads::queue::{UploadConfig, UploadQueue, UploadWorker};
+use crate::uploads::reader::FsReader;
 
 /// Optional per-event copies cap; absent means unlimited.
 pub const SETTING_COPIES_LIMIT: &str = "print.copies_limit_per_event";
@@ -26,8 +29,10 @@ pub struct AppState {
     pub events: Arc<EventService>,
     pub design: Arc<DesignService>,
     pub secrets: Arc<dyn SecretStore>,
+    pub uploads: Arc<UploadQueue>,
     printing_backend: Arc<dyn PrinterBackend>,
     _print_worker: PrintWorker,
+    _upload_worker: UploadWorker,
 }
 
 impl AppState {
@@ -61,7 +66,14 @@ impl AppState {
         let provider = Arc::new(HttpProvider::new(db.clone(), secrets.clone(), HttpOptions::default()));
         let design = Arc::new(DesignService::new(db.clone(), cache, provider, events.clone(), Arc::new(SystemClock)));
         let _print_worker = PrintWorker::spawn(printing.clone());
-        Self { db, capture, compositions, layouts_dir: Some(layouts_dir), printing, events, design, secrets, printing_backend: printer_backend, _print_worker }
+        let upload_provider = Arc::new(HttpUploadProvider::new(db.clone(), secrets.clone(), UploadHttpOptions::default()));
+        let uploads = Arc::new(UploadQueue::new(db.clone(), events.clone(), upload_provider, Arc::new(FsReader), Arc::new(SystemClock), UploadConfig::default()));
+        // Transfers interrupted by a crash resume where they stopped.
+        if let Err(e) = uploads.recover() {
+            eprintln!("upload queue recovery failed: {e}");
+        }
+        let _upload_worker = UploadWorker::spawn(uploads.clone());
+        Self { db, capture, compositions, layouts_dir: Some(layouts_dir), printing, events, design, secrets, uploads, printing_backend: printer_backend, _print_worker, _upload_worker }
     }
 }
 

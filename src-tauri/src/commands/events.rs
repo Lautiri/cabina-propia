@@ -44,9 +44,18 @@ pub async fn activate_event(state: State<'_, AppState>, id: i64) -> Result<Event
         Ok(Err(e)) => eprintln!("design prefetch for event {id} failed: {e}"),
         Err(_) => eprintln!("design prefetch for event {id} timed out"),
     }
+    // The Drive folder is created now so the first guest does not wait for it; offline, the upload
+    // worker keeps trying and every upload creates it lazily first.
+    match tokio::time::timeout(FOLDER_BUDGET, state.uploads.ensure_folder(id)).await {
+        Ok(Ok(folder)) => eprintln!("drive folder for event {id}: {}", folder.folder_url),
+        Ok(Err(e)) => eprintln!("drive folder for event {id} not ready: {e}"),
+        Err(_) => eprintln!("drive folder for event {id} timed out"),
+    }
+    state.uploads.notify();
     Ok(state.events.get(id)?)
 }
 
+const FOLDER_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
 const PREFETCH_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// `tz_offset_minutes` (minutes east of UTC) shifts the hour buckets of the stored summary.

@@ -71,7 +71,25 @@ pub async fn capture_still(
     event_id: Option<i64>,
 ) -> Result<CaptureRecord, CommandError> {
     let event_id = state.events.resolve_event_id(event_id);
-    blocking(state.capture.clone(), move |s| s.capture_still(device_id.as_deref(), event_id)).await
+    let record = blocking(state.capture.clone(), move |s| s.capture_still(device_id.as_deref(), event_id)).await?;
+    queue_raw_uploads(&state, std::slice::from_ref(&record));
+    Ok(record)
+}
+
+/// Raw photos upload only when the event asks for it; hashing happens off the capture path.
+fn queue_raw_uploads(state: &State<'_, AppState>, records: &[CaptureRecord]) {
+    if records.iter().all(|r| r.event_id.is_none()) {
+        return;
+    }
+    let uploads = state.uploads.clone();
+    let ids: Vec<i64> = records.iter().map(|r| r.id).collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        for id in ids {
+            if let Err(e) = uploads.auto_enqueue_capture(id) {
+                eprintln!("could not queue the photo upload: {e}");
+            }
+        }
+    });
 }
 
 #[tauri::command]
@@ -83,7 +101,9 @@ pub async fn capture_burst(
     event_id: Option<i64>,
 ) -> Result<Vec<CaptureRecord>, CommandError> {
     let event_id = state.events.resolve_event_id(event_id);
-    blocking(state.capture.clone(), move |s| s.capture_burst(device_id.as_deref(), event_id, count, interval_ms)).await
+    let records = blocking(state.capture.clone(), move |s| s.capture_burst(device_id.as_deref(), event_id, count, interval_ms)).await?;
+    queue_raw_uploads(&state, &records);
+    Ok(records)
 }
 
 /// JPEG thumbnail of a saved capture (raw bytes, no base64) for the review grid.
