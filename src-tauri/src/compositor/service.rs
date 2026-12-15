@@ -39,6 +39,12 @@ pub struct ComposeRequest {
     pub texts: Vec<TextItem>,
     pub options: ComposeOptions,
     pub event_id: Option<i64>,
+    /// Session the strip belongs to (manual shoots, recomposes).
+    pub session_id: Option<i64>,
+    /// `guest` (default) or `manual`.
+    pub source: Option<String>,
+    /// Set when this strip is a new version of an existing one: the original row is kept untouched.
+    pub parent_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -76,9 +82,74 @@ fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), CompositionE
     std::fs::rename(&tmp, path).map_err(|e| io_err(&path.to_string_lossy(), e))
 }
 
+/// Inserts the composition and its version bookkeeping atomically: a child joins its parent's root, takes the next
+/// version number and becomes the head; the parent row is only flagged `is_head = 0`, never rewritten.
+fn insert_row(
+    conn: &mut rusqlite::Connection,
+    req: &ComposeRequest,
+    layout_id: &str,
+    path: &str,
+    preview: &str,
+    (w, h): (u32, u32),
+) -> Result<i64, DbError> {
+    let tx = conn.transaction()?;
+    let parent: Option<(i64, i64)> = match req.parent_id {
+        Some(p) => tx
+            .query_row("SELECT COALESCE(root_id, id), id FROM compositions WHERE id = ?1", [p], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?,
+        None => None,
+    };
+    let version: i64 = match parent {
+        Some((root, _)) => tx.query_row("SELECT COALESCE(MAX(version), 0) + 1 FROM compositions WHERE root_id = ?1", [root], |r| r.get(0))?,
+        None => 1,
+    };
+    tx.execute(
+        "INSERT INTO compositions (event_id, layout_id, capture_ids, options, path, preview_path, width, height,
+                                   session_id, source, overlay_path, texts, parent_id, version, root_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        rusqlite::params![
+            req.event_id,
+            layout_id,
+            serde_json::to_string(&req.capture_ids)?,
+            serde_json::to_string(&req.options)?,
+            path,
+            preview,
+            w,
+            h,
+            req.session_id,
+            req.source.as_deref().unwrap_or("guest"),
+            req.overlay_path,
+            serde_json::to_string(&req.texts)?,
+            parent.map(|p| p.1),
+            version,
+            parent.map(|p| p.0),
+        ],
+    )?;
+    let id = tx.last_insert_rowid();
+    match parent {
+        Some((root, _)) => {
+            tx.execute("UPDATE compositions SET is_head = 0 WHERE root_id = ?1 AND id != ?2", [root, id])?;
+        }
+        None => {
+            tx.execute("UPDATE compositions SET root_id = id WHERE id = ?1", [id])?;
+        }
+    }
+    tx.commit()?;
+    Ok(id)
+}
+
 impl CompositionService {
     pub fn new(db: Db, out_dir: PathBuf, layouts_dir: Option<PathBuf>) -> Self {
         Self { db, out_dir, layouts_dir }
+    }
+
+    /// Photos the layout needs (used to validate a layout change before composing).
+    pub fn layout_photo_count(&self, layout_id: &str) -> Result<usize, CompositionError> {
+        load_layouts(self.layouts_dir.as_deref())?
+            .into_iter()
+            .find(|l| l.id == layout_id)
+            .map(|l| l.photo_count())
+            .ok_or_else(|| CompositionError::UnknownLayout(layout_id.to_string()))
     }
 
     /// Blocking: call from a worker thread, never from the UI/async threads.
@@ -114,22 +185,8 @@ impl CompositionService {
 
         let (path_s, preview_s) = (path.to_string_lossy().into_owned(), preview_path.to_string_lossy().into_owned());
         let inserted = {
-            let conn = self.db.conn();
-            conn.execute(
-                "INSERT INTO compositions (event_id, layout_id, capture_ids, options, path, preview_path, width, height)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                (
-                    req.event_id,
-                    &layout.id,
-                    serde_json::to_string(&req.capture_ids)?,
-                    serde_json::to_string(&req.options)?,
-                    &path_s,
-                    &preview_s,
-                    rendered.width,
-                    rendered.height,
-                ),
-            )
-            .map(|_| conn.last_insert_rowid())
+            let mut conn = self.db.conn();
+            insert_row(&mut conn, req, &layout.id, &path_s, &preview_s, (rendered.width, rendered.height))
         };
         let id = inserted.map_err(|e| {
             let _ = std::fs::remove_file(&path);

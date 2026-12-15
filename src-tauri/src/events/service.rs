@@ -347,14 +347,25 @@ impl EventService {
     /// Starts a session on the active event (or "no event"), enforcing its session limits.
     /// A session still open from before is closed as abandoned.
     pub fn start_session(&self) -> Result<SessionRecord, EventError> {
+        self.start_session_as("guest")
+    }
+
+    /// `source` is `guest` or `manual`. Only guest sessions are gated by the event's session limits (the operator
+    /// runs the console on purpose), and a session only abandons open sessions of its own source, so the operator
+    /// console never kills a guest session or the other way round.
+    pub fn start_session_as(&self, source: &str) -> Result<SessionRecord, EventError> {
         let now = self.clock.now_ms();
         let conn = self.db.conn();
-        let event_id = limits::check_session(&conn, now).map_err(EventError::Limit)?;
+        let event_id = if source == "guest" {
+            limits::check_session(&conn, now).map_err(EventError::Limit)?
+        } else {
+            conn.query_row("SELECT id FROM events WHERE status = 'active'", [], |r| r.get(0)).optional()?
+        };
         conn.execute(
-            "UPDATE sessions SET ended_at=?2, outcome='abandoned', updated_at=datetime('now') WHERE event_id IS ?1 AND ended_at IS NULL",
-            params![event_id, now],
+            "UPDATE sessions SET ended_at=?2, outcome='abandoned', updated_at=datetime('now') WHERE event_id IS ?1 AND source = ?3 AND ended_at IS NULL",
+            params![event_id, now, source],
         )?;
-        conn.execute("INSERT INTO sessions (event_id, started_at) VALUES (?1, ?2)", params![event_id, now])?;
+        conn.execute("INSERT INTO sessions (event_id, started_at, source) VALUES (?1, ?2, ?3)", params![event_id, now, source])?;
         Ok(SessionRecord { id: conn.last_insert_rowid(), event_id })
     }
 
@@ -399,13 +410,17 @@ impl EventService {
         Ok(stats::compute(&self.db.conn(), Scope::Global, tz_offset_minutes, roll)?)
     }
 
-    /// Writes `event-<id>-<slug>.csv` (one row per session) into `dir` and returns its path.
+    /// Writes `event-<id>-<slug>.csv` (one row per session) and `event-<id>-<slug>-operator-actions.csv` (audit log)
+    /// into `dir`; returns the sessions file path.
     pub fn export_event_csv(&self, id: i64, dir: &Path) -> Result<PathBuf, EventError> {
         let conn = self.db.conn();
         let ev = get_event(&conn, id)?;
         std::fs::create_dir_all(dir)?;
         let path = dir.join(format!("event-{}-{}.csv", ev.id, slug(&ev.name)));
         write_sessions_csv(&conn, &ev, BufWriter::new(File::create(&path)?))?;
+        // The operator audit log travels with the export as a second file.
+        let audit_path = dir.join(format!("event-{}-{}-operator-actions.csv", ev.id, slug(&ev.name)));
+        crate::manual::audit::write_csv(&conn, ev.id, &ev.name, BufWriter::new(File::create(&audit_path)?))?;
         Ok(path)
     }
 }
@@ -817,6 +832,35 @@ mod tests {
     }
 
     // --- stats facade and export --------------------------------------------------------
+
+    #[test]
+    fn csv_export_adds_the_operator_actions_file() {
+        let f = fx();
+        let a = f.svc.create(&input("Boda")).unwrap();
+        crate::manual::audit::record(&f.db.conn(), 1_000, Some(a.id), "delete_hard", &[7], &serde_json::json!({})).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        f.svc.export_event_csv(a.id, dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(format!("event-{}-boda-operator-actions.csv", a.id))).unwrap();
+        assert!(text.contains("delete_hard") && text.contains(&crate::manual::audit::CSV_HEADER.join(",")), "{text}");
+    }
+
+    #[test]
+    fn manual_sessions_skip_limits_and_never_abandon_guest_sessions() {
+        let f = fx();
+        let mut input = input("Cap");
+        input.max_sessions = Some(1);
+        let a = f.svc.create(&input).unwrap();
+        f.svc.activate(a.id).unwrap();
+        let guest = f.svc.start_session().unwrap();
+        let manual = f.svc.start_session_as("manual").unwrap();
+        let manual2 = f.svc.start_session_as("manual").unwrap();
+        let conn = f.db.conn();
+        let outcome = |id: i64| conn.query_row("SELECT COALESCE(outcome, 'open') FROM sessions WHERE id = ?1", [id], |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!(outcome(guest.id), "open", "operator sessions leave the guest session alone");
+        assert_eq!((outcome(manual.id).as_str(), outcome(manual2.id).as_str()), ("abandoned", "open"));
+        let src: String = conn.query_row("SELECT source FROM sessions WHERE id = ?1", [manual2.id], |r| r.get(0)).unwrap();
+        assert_eq!(src, "manual");
+    }
 
     #[test]
     fn stats_use_the_configured_paper_roll_size() {

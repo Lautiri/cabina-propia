@@ -14,6 +14,7 @@ use super::{Calibration, PaperSpec, PrintError, PrintOptions, PrinterBackend, Pr
 use std::sync::atomic::{AtomicBool, Ordering};
 use crate::db::{Db, DbError};
 use crate::events::limits::{self, LimitCode};
+use crate::manual::rules as manual_rules;
 
 pub const SETTING_PAPER: &str = "print.paper";
 pub const SETTING_OVERSCAN_PCT: &str = "print.overscan_pct";
@@ -153,6 +154,17 @@ pub struct EnqueueResult {
     pub deduplicated: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum ManualEnqueue {
+    Queued {
+        job: PrintJob,
+        /// Set when an explicit operator confirmation let the job exceed a print limit.
+        overridden: Option<manual_rules::Breach>,
+    },
+    NeedsConfirm(manual_rules::Breach),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum TickOutcome {
     Idle,
@@ -243,6 +255,57 @@ impl PrintQueue {
             self.notify();
         }
         Ok(EnqueueResult { job, deduplicated })
+    }
+
+    /// Operator reprint: never deduplicated (a reprint is deliberate) and, unlike `enqueue`, an exceeded print limit
+    /// is not an error: without `override_confirmed` the caller gets `NeedsConfirm` to ask the operator, with it
+    /// the job is queued and the breach is reported so it can be audited.
+    pub fn enqueue_manual(&self, composition_id: i64, printer: Option<&str>, copies: u32, override_confirmed: bool) -> Result<ManualEnqueue, QueueError> {
+        if copies == 0 {
+            return Err(QueueError::InvalidCopies);
+        }
+        let event_id: Option<Option<i64>> =
+            self.db.conn().query_row("SELECT event_id FROM compositions WHERE id=?1", [composition_id], |r| r.get(0)).optional()?;
+        let Some(event_id) = event_id else { return Err(QueueError::UnknownComposition(composition_id)) };
+        let printer = match printer {
+            Some(p) => p.to_string(),
+            None => {
+                let all = self.backend.list_printers()?;
+                all.iter().find(|p| p.is_default).or(all.first()).map(|p| p.name.clone()).ok_or(QueueError::NoPrinter)?
+            }
+        };
+        let id = {
+            let conn = self.db.conn();
+            let event_limit: Option<u32> = match event_id {
+                Some(e) => conn.query_row("SELECT max_prints FROM events WHERE id = ?1", [e], |r| r.get(0)).optional()?.flatten(),
+                None => None,
+            };
+            let event_used = match event_id {
+                Some(e) => limits::prints_used(&conn, e)?,
+                None => 0,
+            };
+            let global_used: u32 = conn.query_row(
+                "SELECT COALESCE(SUM(pj.copies), 0) FROM print_jobs pj JOIN compositions c ON c.id = pj.composition_id
+                 WHERE pj.state IN ('queued','printing','done') AND c.event_id IS ?1",
+                [event_id],
+                |r| r.get(0),
+            )?;
+            let found = manual_rules::breach(event_limit, event_used, copies).or(manual_rules::breach(self.config.copies_limit_per_event, global_used, copies));
+            let overridden = match manual_rules::resolve_reprint(found, override_confirmed) {
+                manual_rules::Reprint::NeedsConfirm(b) => return Ok(ManualEnqueue::NeedsConfirm(b)),
+                manual_rules::Reprint::Override(b) => Some(b),
+                manual_rules::Reprint::Proceed => None,
+            };
+            conn.execute(
+                "INSERT INTO print_jobs (composition_id, printer, copies, state, enqueued_at, event_id) VALUES (?1, ?2, ?3, 'queued', ?4, ?5)",
+                params![composition_id, printer, copies, self.clock.now_ms(), event_id],
+            )?;
+            (conn.last_insert_rowid(), overridden)
+        };
+        let job = self.get(id.0)?;
+        self.emit(QueueEvent::Job { job: job.clone() });
+        self.notify();
+        Ok(ManualEnqueue::Queued { job, overridden: id.1 })
     }
 
     fn check_copies_limit(&self, conn: &Connection, composition_id: i64, copies: u32) -> Result<(), QueueError> {

@@ -225,6 +225,8 @@ CREATE INDEX idx_media_event ON media(event_id, created_at);
 r#"
 ALTER TABLE sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'guest';
 ALTER TABLE captures ADD COLUMN session_id INTEGER REFERENCES sessions(id) ON DELETE SET NULL;
+-- A photo retaken from the live camera for one strip: usable as a swap source for that strip only.
+ALTER TABLE captures ADD COLUMN attached_root INTEGER;
 ALTER TABLE compositions ADD COLUMN session_id INTEGER REFERENCES sessions(id) ON DELETE SET NULL;
 ALTER TABLE compositions ADD COLUMN source TEXT NOT NULL DEFAULT 'guest';
 ALTER TABLE compositions ADD COLUMN overlay_path TEXT;
@@ -241,6 +243,7 @@ UPDATE compositions SET root_id = id;
 CREATE INDEX idx_compositions_created ON compositions(created_at);
 CREATE INDEX idx_compositions_root ON compositions(root_id);
 CREATE INDEX idx_captures_session ON captures(session_id);
+CREATE INDEX idx_captures_attached ON captures(attached_root);
 
 CREATE TABLE operator_actions (
     id         INTEGER PRIMARY KEY,

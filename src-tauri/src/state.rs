@@ -37,6 +37,7 @@ pub struct AppState {
     pub uploads: Arc<UploadQueue>,
     pub triggers: Arc<TriggerService>,
     pub media: Arc<MediaQueue>,
+    pub thumbs: Arc<crate::manual::thumbs::ThumbPool>,
     printing_backend: Arc<dyn PrinterBackend>,
     _print_worker: PrintWorker,
     _upload_worker: UploadWorker,
@@ -56,7 +57,7 @@ impl AppState {
         secrets: Arc<dyn SecretStore>,
     ) -> Self {
         let capture = Arc::new(CaptureService::new(factory, db.clone(), captures_dir));
-        let compositions = Arc::new(CompositionService::new(db.clone(), compositions_dir, Some(layouts_dir.clone())));
+        let compositions = Arc::new(CompositionService::new(db.clone(), compositions_dir.clone(), Some(layouts_dir.clone())));
         let mut config = QueueConfig::default();
         if let Ok(Some(limit)) = db.get_setting::<u32>(SETTING_COPIES_LIMIT) {
             config.copies_limit_per_event = Some(limit);
@@ -107,7 +108,10 @@ impl AppState {
             eprintln!("media retention sweep failed: {e}");
         }
         let _media_worker = MediaWorker::spawn(media.clone());
-        Self { db, capture, compositions, layouts_dir: Some(layouts_dir), printing, events, design, secrets, uploads, triggers, media, printing_backend: printer_backend, _print_worker, _upload_worker, _media_worker }
+        let thumbs_dir = compositions_dir.parent().map(|p| p.join("thumbs")).unwrap_or_else(|| PathBuf::from("thumbs"));
+        let thumb_cap = db.get_setting::<u64>(crate::manual::thumbs::SETTING_MAX_BYTES).ok().flatten().unwrap_or(crate::manual::thumbs::DEFAULT_MAX_BYTES);
+        let thumbs = Arc::new(crate::manual::thumbs::ThumbPool::new(Arc::new(crate::manual::thumbs::ThumbCache::new(thumbs_dir, thumb_cap)), 2, 256));
+        Self { db, capture, compositions, layouts_dir: Some(layouts_dir), printing, events, design, secrets, uploads, triggers, media, thumbs, printing_backend: printer_backend, _print_worker, _upload_worker, _media_worker }
     }
 }
 
