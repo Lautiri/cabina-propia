@@ -47,3 +47,15 @@ export const composeStrip = (request: ComposeRequest) => invoke<CompositionRecor
 
 export const previewUrl = (record: Pick<CompositionRecord, "preview">) =>
   URL.createObjectURL(new Blob([new Uint8Array(record.preview)], { type: "image/jpeg" }));
+
+export interface CompositionSummary {
+  id: number;
+  layout_id: string;
+  path: string;
+  width: number;
+  height: number;
+}
+
+/** Newest first. */
+export const listRecentCompositions = (limit: number) =>
+  invoke<CompositionSummary[]>("list_recent_compositions", { limit });
