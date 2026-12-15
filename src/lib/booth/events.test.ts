@@ -1,0 +1,128 @@
+import { describe, expect, it } from "vitest";
+import {
+  emptyForm,
+  eventToForm,
+  formToInput,
+  limitCodeFromError,
+  limitMessageKey,
+  localInputToMs,
+  msToLocalInput,
+  parseEffectiveSettings,
+  validateEventForm,
+  type EventForm,
+  type EventRecord,
+} from "./events";
+import { dictionaries } from "./i18n";
+import { DEFAULT_SETTINGS } from "./settings";
+
+const valid = (over: Partial<EventForm> = {}): EventForm => ({ ...emptyForm("10X15-1"), name: "Boda Ana", ...over });
+
+describe("event form validation", () => {
+  it("accepts a minimal form and a fully filled one", () => {
+    expect(validateEventForm(valid())).toEqual({});
+    const full = valid({
+      clientName: "Ana",
+      startsAt: "2026-05-01T20:00",
+      endsAt: "2026-05-02T04:00",
+      shotsPerSession: "6",
+      countdownSeconds: "5",
+      copies: "2",
+      maxPrints: "300",
+      maxSessions: "150",
+      accentColor: "#ff00aa",
+      hardStop: "2026-05-02T03:30",
+    });
+    expect(validateEventForm(full)).toEqual({});
+  });
+
+  it("requires name and layout", () => {
+    const e = validateEventForm(valid({ name: "  ", layoutId: "" }));
+    expect(e.name?.key).toBe("errRequired");
+    expect(e.layoutId?.key).toBe("errRequired");
+  });
+
+  it("checks numeric ranges and integers, reporting the bounds", () => {
+    const e = validateEventForm(valid({ shotsPerSession: "9", countdownSeconds: "0", copies: "1.5", maxPrints: "0", maxSessions: "abc" }));
+    expect(e.shotsPerSession).toEqual({ key: "errRange", params: { min: 1, max: 8 } });
+    expect(e.countdownSeconds?.key).toBe("errRange");
+    expect(e.copies?.key).toBe("errRange");
+    expect(e.maxPrints?.key).toBe("errRange");
+    expect(e.maxSessions?.key).toBe("errRange");
+  });
+
+  it("rejects impossible dates and an end before the start", () => {
+    expect(validateEventForm(valid({ startsAt: "2026-02-31T10:00" })).startsAt?.key).toBe("errDate");
+    expect(validateEventForm(valid({ endsAt: "mañana" })).endsAt?.key).toBe("errDate");
+    const e = validateEventForm(valid({ startsAt: "2026-05-02T10:00", endsAt: "2026-05-01T10:00" }));
+    expect(e.endsAt?.key).toBe("errEndBeforeStart");
+  });
+
+  it("rejects bad colors and over-long texts (by characters, not bytes)", () => {
+    expect(validateEventForm(valid({ accentColor: "red" })).accentColor?.key).toBe("errColor");
+    expect(validateEventForm(valid({ phoneText: "ñ".repeat(80) })).phoneText).toBeUndefined();
+    expect(validateEventForm(valid({ phoneText: "ñ".repeat(81) })).phoneText?.key).toBe("errTooLong");
+    expect(validateEventForm(valid({ name: "x".repeat(81) })).name?.key).toBe("errTooLong");
+  });
+
+  it("every validation message key exists in both languages", () => {
+    for (const k of ["errRequired", "errRange", "errTooLong", "errDate", "errEndBeforeStart", "errColor"] as const) {
+      expect(dictionaries.es[k]).toBeTruthy();
+      expect(dictionaries.en[k]).toBeTruthy();
+    }
+  });
+});
+
+describe("form <-> input conversion", () => {
+  it("empty optional fields become null and numbers are parsed", () => {
+    const input = formToInput(valid({ copies: "2", maxPrints: "300", welcomeText: "Hola" }));
+    expect(input.overrides.copies).toBe(2);
+    expect(input.overrides.shotsPerSession).toBeNull();
+    expect(input.overrides.welcomeText).toBe("Hola");
+    expect(input.overrides.thanksText).toBeNull();
+    expect(input.maxPrints).toBe(300);
+    expect(input.maxSessions).toBeNull();
+    expect(input.startsAt).toBeNull();
+    expect(input.hardStopAt).toBeNull();
+  });
+
+  it("round-trips through an event record", () => {
+    const form = valid({ clientName: "Ana", startsAt: "2026-05-01T20:00", shotsPerSession: "6", brandingTitle: "Boda", accentColor: "#112233", maxPrints: "50", hardStop: "2026-05-02T03:30" });
+    const rec = { ...formToInput(form), id: 1, status: "draft" } as EventRecord;
+    expect(eventToForm(rec)).toEqual(form);
+  });
+
+  it("local datetime <-> ms is symmetric", () => {
+    const ms = localInputToMs("2026-05-02T03:30");
+    expect(ms).not.toBeNull();
+    expect(msToLocalInput(ms as number)).toBe("2026-05-02T03:30");
+    expect(localInputToMs("2026-02-30T10:00")).toBeNull();
+    expect(localInputToMs("nope")).toBeNull();
+  });
+});
+
+describe("limit codes", () => {
+  it("finds the stable code in a command error and maps it to a message", () => {
+    expect(limitCodeFromError("event_print_limit")).toBe("event_print_limit");
+    expect(limitCodeFromError(new Error("invoke failed: event_session_limit"))).toBe("event_session_limit");
+    expect(limitCodeFromError("something else")).toBeNull();
+    expect(dictionaries.es[limitMessageKey("event_print_limit")]).toBe("Se alcanzó el límite de impresiones del evento");
+    expect(dictionaries.es[limitMessageKey("event_hard_stop")]).toBeTruthy();
+  });
+});
+
+describe("effective settings parsing", () => {
+  it("keeps booth settings and exposes event extras", () => {
+    const e = parseEffectiveSettings({ ...DEFAULT_SETTINGS, copies: 3, eventId: 4, eventName: "Boda", phoneText: "WA 555", branding: { title: "Ana", accentColor: "#112233" } });
+    expect(e.copies).toBe(3);
+    expect(e.eventId).toBe(4);
+    expect(e.phoneText).toBe("WA 555");
+    expect(e.branding).toEqual({ title: "Ana", accentColor: "#112233" });
+  });
+
+  it("falls back to defaults without an event", () => {
+    const e = parseEffectiveSettings(null);
+    expect(e.copies).toBe(DEFAULT_SETTINGS.copies);
+    expect(e.eventId).toBeNull();
+    expect(e.branding).toEqual({ title: null, accentColor: null });
+  });
+});

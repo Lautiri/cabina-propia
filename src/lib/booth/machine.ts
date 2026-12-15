@@ -53,7 +53,7 @@ export type Phase =
   | "error";
 
 export type ErrorKind = "camera" | "compose";
-export type PrintWarning = "paperOut" | "other";
+export type PrintWarning = "paperOut" | "other" | "limit";
 
 export interface BoothState {
   phase: Phase;

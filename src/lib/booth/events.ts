@@ -1,0 +1,258 @@
+/** Events (party/shoot) on the frontend: types, form model + validation, limit-code mapping, Tauri calls. */
+import { invoke } from "@tauri-apps/api/core";
+import type { TKey } from "./i18n";
+import type { FinishPayload } from "./sessions";
+import { MAX_TEXT_CHARS, parseSettings, type BoothSettings } from "./settings";
+
+export const MAX_NAME_CHARS = 80;
+export const MAX_LIMIT = 1_000_000;
+
+export type EventStatus = "draft" | "active" | "closed";
+
+export interface Branding {
+  title: string | null;
+  accentColor: string | null;
+}
+
+export interface EventOverrides {
+  shotsPerSession: number | null;
+  countdownSeconds: number | null;
+  copies: number | null;
+  welcomeText: string | null;
+  thanksText: string | null;
+  phoneText: string | null;
+  branding: Branding;
+}
+
+export interface EventInput {
+  name: string;
+  clientName: string;
+  startsAt: string | null;
+  endsAt: string | null;
+  layoutId: string;
+  overrides: EventOverrides;
+  maxPrints: number | null;
+  maxSessions: number | null;
+  /** Unix ms. */
+  hardStopAt: number | null;
+}
+
+export interface EventRecord extends EventInput {
+  id: number;
+  status: EventStatus;
+  designRemoteId: string | null;
+  designOverlayPath: string | null;
+  driveFolderId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Global settings overlaid with the active event; extras describe the event itself. */
+export type EffectiveSettings = BoothSettings & {
+  eventId: number | null;
+  eventName: string | null;
+  phoneText: string;
+  branding: Branding;
+};
+
+export function parseEffectiveSettings(stored: unknown): EffectiveSettings {
+  const o = (typeof stored === "object" && stored !== null ? stored : {}) as Record<string, unknown>;
+  const b = (typeof o.branding === "object" && o.branding !== null ? o.branding : {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
+  return {
+    ...parseSettings(stored),
+    eventId: typeof o.eventId === "number" ? o.eventId : null,
+    eventName: str(o.eventName),
+    phoneText: typeof o.phoneText === "string" ? o.phoneText : "",
+    branding: { title: str(b.title), accentColor: str(b.accentColor) },
+  };
+}
+
+// ---- form model ------------------------------------------------------------------------
+
+/** Everything as strings, exactly what the inputs hold. Empty means "not set". */
+export interface EventForm {
+  name: string;
+  clientName: string;
+  startsAt: string;
+  endsAt: string;
+  layoutId: string;
+  shotsPerSession: string;
+  countdownSeconds: string;
+  copies: string;
+  welcomeText: string;
+  thanksText: string;
+  phoneText: string;
+  brandingTitle: string;
+  accentColor: string;
+  maxPrints: string;
+  maxSessions: string;
+  hardStop: string;
+}
+
+export const emptyForm = (layoutId = ""): EventForm => ({
+  name: "",
+  clientName: "",
+  startsAt: "",
+  endsAt: "",
+  layoutId,
+  shotsPerSession: "",
+  countdownSeconds: "",
+  copies: "",
+  welcomeText: "",
+  thanksText: "",
+  phoneText: "",
+  brandingTitle: "",
+  accentColor: "",
+  maxPrints: "",
+  maxSessions: "",
+  hardStop: "",
+});
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** Unix ms -> `YYYY-MM-DDTHH:MM` in local time (what `datetime-local` inputs use). */
+export function msToLocalInput(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+const LOCAL_DT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
+
+/** Local `YYYY-MM-DDTHH:MM` -> unix ms, or null when it is not a real date. */
+export function localInputToMs(value: string): number | null {
+  const m = LOCAL_DT.exec(value);
+  if (!m) return null;
+  const [y, mo, d, h, mi] = m.slice(1).map(Number);
+  const date = new Date(y, mo - 1, d, h, mi);
+  const ok = date.getFullYear() === y && date.getMonth() === mo - 1 && date.getDate() === d && h < 24 && mi < 60;
+  return ok ? date.getTime() : null;
+}
+
+const optInt = (s: string): number | null => (s.trim() === "" ? null : Number(s));
+const optText = (s: string): string | null => (s === "" ? null : s);
+
+export function formToInput(f: EventForm): EventInput {
+  return {
+    name: f.name.trim(),
+    clientName: f.clientName.trim(),
+    startsAt: f.startsAt || null,
+    endsAt: f.endsAt || null,
+    layoutId: f.layoutId,
+    overrides: {
+      shotsPerSession: optInt(f.shotsPerSession),
+      countdownSeconds: optInt(f.countdownSeconds),
+      copies: optInt(f.copies),
+      welcomeText: optText(f.welcomeText),
+      thanksText: optText(f.thanksText),
+      phoneText: optText(f.phoneText),
+      branding: { title: optText(f.brandingTitle), accentColor: optText(f.accentColor) },
+    },
+    maxPrints: optInt(f.maxPrints),
+    maxSessions: optInt(f.maxSessions),
+    hardStopAt: f.hardStop ? localInputToMs(f.hardStop) : null,
+  };
+}
+
+export function eventToForm(e: EventRecord): EventForm {
+  const o = e.overrides;
+  const n = (v: number | null) => (v === null ? "" : String(v));
+  return {
+    name: e.name,
+    clientName: e.clientName,
+    startsAt: e.startsAt ?? "",
+    endsAt: e.endsAt ?? "",
+    layoutId: e.layoutId,
+    shotsPerSession: n(o.shotsPerSession),
+    countdownSeconds: n(o.countdownSeconds),
+    copies: n(o.copies),
+    welcomeText: o.welcomeText ?? "",
+    thanksText: o.thanksText ?? "",
+    phoneText: o.phoneText ?? "",
+    brandingTitle: o.branding.title ?? "",
+    accentColor: o.branding.accentColor ?? "",
+    maxPrints: n(e.maxPrints),
+    maxSessions: n(e.maxSessions),
+    hardStop: e.hardStopAt === null ? "" : msToLocalInput(e.hardStopAt),
+  };
+}
+
+export interface FormIssue {
+  key: TKey;
+  params?: Record<string, string | number>;
+}
+export type FormErrors = Partial<Record<keyof EventForm, FormIssue>>;
+
+const HEX = /^#[0-9a-fA-F]{6}$/;
+
+/** Mirrors `src-tauri/src/events/model.rs`; Rust validates again on save. */
+export function validateEventForm(f: EventForm): FormErrors {
+  const errors: FormErrors = {};
+  const len = (s: string) => [...s].length;
+  const range = (field: keyof EventForm, min: number, max: number) => {
+    if (f[field].trim() === "") return;
+    const v = Number(f[field]);
+    if (!Number.isInteger(v) || v < min || v > max) errors[field] = { key: "errRange", params: { min, max } };
+  };
+  if (f.name.trim() === "") errors.name = { key: "errRequired" };
+  else if (len(f.name) > MAX_NAME_CHARS) errors.name = { key: "errTooLong", params: { max: MAX_NAME_CHARS } };
+  if (len(f.clientName) > MAX_NAME_CHARS) errors.clientName = { key: "errTooLong", params: { max: MAX_NAME_CHARS } };
+  if (f.layoutId.trim() === "") errors.layoutId = { key: "errRequired" };
+  if (f.startsAt && localInputToMs(f.startsAt) === null) errors.startsAt = { key: "errDate" };
+  if (f.endsAt && localInputToMs(f.endsAt) === null) errors.endsAt = { key: "errDate" };
+  if (!errors.startsAt && !errors.endsAt && f.startsAt && f.endsAt && f.endsAt < f.startsAt) {
+    errors.endsAt = { key: "errEndBeforeStart" };
+  }
+  range("shotsPerSession", 1, 8);
+  range("countdownSeconds", 1, 10);
+  range("copies", 1, 10);
+  range("maxPrints", 1, MAX_LIMIT);
+  range("maxSessions", 1, MAX_LIMIT);
+  for (const field of ["welcomeText", "thanksText", "phoneText", "brandingTitle"] as const) {
+    if (len(f[field]) > MAX_TEXT_CHARS) errors[field] = { key: "errTooLong", params: { max: MAX_TEXT_CHARS } };
+  }
+  if (f.accentColor && !HEX.test(f.accentColor)) errors.accentColor = { key: "errColor" };
+  if (f.hardStop && localInputToMs(f.hardStop) === null) errors.hardStop = { key: "errDate" };
+  return errors;
+}
+
+// ---- limit codes -----------------------------------------------------------------------
+
+export type LimitCode = "event_print_limit" | "event_session_limit" | "event_hard_stop";
+
+const LIMIT_KEYS: Record<LimitCode, TKey> = {
+  event_print_limit: "limitPrints",
+  event_session_limit: "limitSessions",
+  event_hard_stop: "limitHardStop",
+};
+
+/** Finds a stable limit code in whatever a failed Tauri command rejected with. */
+export function limitCodeFromError(err: unknown): LimitCode | null {
+  const text = err instanceof Error ? err.message : String(err);
+  return (Object.keys(LIMIT_KEYS) as LimitCode[]).find((c) => text.includes(c)) ?? null;
+}
+
+export const limitMessageKey = (code: LimitCode): TKey => LIMIT_KEYS[code];
+
+// ---- Tauri calls -----------------------------------------------------------------------
+
+export const listEvents = () => invoke<EventRecord[]>("list_events");
+export const createEvent = (input: EventInput) => invoke<EventRecord>("create_event", { input });
+export const updateEvent = (id: number, input: EventInput) => invoke<EventRecord>("update_event", { id, input });
+export const activateEvent = (id: number) => invoke<EventRecord>("activate_event", { id });
+export const closeEvent = (id: number) =>
+  invoke<EventRecord>("close_event", { id, tzOffsetMinutes: -new Date().getTimezoneOffset() });
+export const deleteEvent = (id: number) => invoke<void>("delete_event", { id });
+
+export async function loadEffectiveSettings(): Promise<EffectiveSettings> {
+  return parseEffectiveSettings(await invoke<unknown>("get_effective_settings"));
+}
+
+export interface StartGate {
+  allowed: boolean;
+  reason: LimitCode | null;
+}
+export const getStartGate = () => invoke<StartGate>("get_start_gate");
+
+export const startSession = () => invoke<{ id: number; eventId: number | null }>("start_session");
+export const finishSession = (id: number, result: FinishPayload) => invoke<void>("finish_session", { id, result });
