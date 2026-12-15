@@ -6,19 +6,43 @@ use std::sync::Arc;
 use crate::capture::service::{CameraFactory, CaptureService};
 use crate::compositor::service::CompositionService;
 use crate::db::Db;
+use crate::printing::queue::{PrintQueue, PrintWorker, QueueConfig, SystemClock};
+use crate::printing::PrinterBackend;
+
+/// Optional per-event copies cap; absent means unlimited.
+pub const SETTING_COPIES_LIMIT: &str = "print.copies_limit_per_event";
 
 pub struct AppState {
     pub db: Db,
     pub capture: Arc<CaptureService>,
     pub compositions: Arc<CompositionService>,
     pub layouts_dir: Option<PathBuf>,
+    pub printing: Arc<PrintQueue>,
+    printing_backend: Arc<dyn PrinterBackend>,
+    _print_worker: PrintWorker,
 }
 
 impl AppState {
-    pub fn new(db: Db, factory: CameraFactory, captures_dir: PathBuf, compositions_dir: PathBuf, layouts_dir: PathBuf) -> Self {
+    pub fn new(
+        db: Db,
+        factory: CameraFactory,
+        printer_backend: Arc<dyn PrinterBackend>,
+        captures_dir: PathBuf,
+        compositions_dir: PathBuf,
+        layouts_dir: PathBuf,
+    ) -> Self {
         let capture = Arc::new(CaptureService::new(factory, db.clone(), captures_dir));
         let compositions = Arc::new(CompositionService::new(db.clone(), compositions_dir, Some(layouts_dir.clone())));
-        Self { db, capture, compositions, layouts_dir: Some(layouts_dir) }
+        let mut config = QueueConfig::default();
+        if let Ok(Some(limit)) = db.get_setting::<u32>(SETTING_COPIES_LIMIT) {
+            config.copies_limit_per_event = Some(limit);
+        }
+        let printing = Arc::new(PrintQueue::new(db.clone(), printer_backend.clone(), Arc::new(SystemClock), config));
+        if let Err(e) = printing.recover() {
+            eprintln!("print queue recovery failed: {e}");
+        }
+        let _print_worker = PrintWorker::spawn(printing.clone());
+        Self { db, capture, compositions, layouts_dir: Some(layouts_dir), printing, printing_backend: printer_backend, _print_worker }
     }
 }
 
@@ -26,4 +50,21 @@ impl AppState {
 #[cfg(windows)]
 pub fn hardware_camera_factory() -> CameraFactory {
     Arc::new(|| Box::new(crate::capture::nokhwa_camera::NokhwaCamera::new()))
+}
+
+impl AppState {
+    pub fn printer_backend(&self) -> Arc<dyn PrinterBackend> {
+        self.printing_backend.clone()
+    }
+}
+
+/// Real printers on Windows; non-Windows builds use an in-memory fake so the UI stays usable.
+#[cfg(windows)]
+pub fn default_printer_backend() -> Arc<dyn PrinterBackend> {
+    Arc::new(crate::printing::windows_gdi::WindowsGdiBackend)
+}
+
+#[cfg(not(windows))]
+pub fn default_printer_backend() -> Arc<dyn PrinterBackend> {
+    Arc::new(crate::printing::fake::FakePrinter::with_default("Impresora de prueba"))
 }

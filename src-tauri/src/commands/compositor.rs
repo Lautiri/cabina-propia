@@ -43,3 +43,25 @@ pub async fn compose_strip(
         .map_err(|e| CommandError(e.to_string()))?
         .map_err(|e| CommandError(e.to_string()))
 }
+
+#[derive(Debug, Serialize)]
+pub struct CompositionSummary {
+    pub id: i64,
+    pub layout_id: String,
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Most recent compositions first.
+#[tauri::command]
+pub fn list_recent_compositions(state: State<'_, AppState>, limit: u32) -> Result<Vec<CompositionSummary>, CommandError> {
+    let conn = state.db.conn();
+    let mut stmt = conn
+        .prepare("SELECT id, layout_id, path, width, height FROM compositions ORDER BY id DESC LIMIT ?1")
+        .map_err(|e| CommandError(e.to_string()))?;
+    let rows = stmt
+        .query_map([limit], |r| Ok(CompositionSummary { id: r.get(0)?, layout_id: r.get(1)?, path: r.get(2)?, width: r.get(3)?, height: r.get(4)? }))
+        .map_err(|e| CommandError(e.to_string()))?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| CommandError(e.to_string()))
+}

@@ -35,6 +35,7 @@ pub fn run() {
             app.manage(AppState::new(
                 db,
                 camera_factory(),
+                state::default_printer_backend(),
                 data_dir.join("captures"),
                 data_dir.join("compositions"),
                 data_dir.join("layouts"),
@@ -51,6 +52,14 @@ pub fn run() {
             commands::compositor::list_layouts,
             commands::compositor::list_recent_captures,
             commands::compositor::compose_strip,
+            commands::compositor::list_recent_compositions,
+            commands::print::list_printers,
+            commands::print::printer_status,
+            commands::print::enqueue_print,
+            commands::print::cancel_print,
+            commands::print::retry_print,
+            commands::print::list_print_jobs,
+            commands::print::subscribe_print_events,
             commands::settings::get_setting,
             commands::settings::set_setting,
         ])

@@ -9,6 +9,7 @@ use crate::db::{Db, DbError};
 
 pub mod camera;
 pub mod compositor;
+pub mod print;
 pub mod settings;
 
 pub const SETTING_PREVIEW_MIRROR: &str = "preview.mirror";
@@ -27,6 +28,12 @@ impl Serialize for CommandError {
 
 impl From<CaptureError> for CommandError {
     fn from(e: CaptureError) -> Self {
+        Self(e.to_string())
+    }
+}
+
+impl From<crate::printing::queue::QueueError> for CommandError {
+    fn from(e: crate::printing::queue::QueueError) -> Self {
         Self(e.to_string())
     }
 }

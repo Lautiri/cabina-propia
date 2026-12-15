@@ -332,6 +332,12 @@ impl PrintQueue {
         Ok(ids.len())
     }
 
+    /// Re-sends every printer status, e.g. to a freshly subscribed UI.
+    pub fn refresh_statuses_force(&self) {
+        self.last_status.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.refresh_statuses();
+    }
+
     /// Polls printer statuses and pushes changes to the listener.
     pub fn refresh_statuses(&self) {
         let Ok(printers) = self.backend.list_printers() else { return };
