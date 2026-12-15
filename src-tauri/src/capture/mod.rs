@@ -6,6 +6,7 @@ pub mod imaging;
 #[cfg(windows)]
 pub mod nokhwa_camera;
 pub mod service;
+pub mod thumbnail;
 
 use serde::{Deserialize, Serialize};
 

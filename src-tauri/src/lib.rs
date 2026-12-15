@@ -50,6 +50,7 @@ pub fn run() {
             commands::camera::stop_preview,
             commands::camera::capture_still,
             commands::camera::capture_burst,
+            commands::camera::capture_thumbnail,
             commands::compositor::list_layouts,
             commands::compositor::list_recent_captures,
             commands::compositor::compose_strip,

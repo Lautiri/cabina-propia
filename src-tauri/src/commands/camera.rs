@@ -83,3 +83,24 @@ pub async fn capture_burst(
 ) -> Result<Vec<CaptureRecord>, CommandError> {
     blocking(state.capture.clone(), move |s| s.capture_burst(device_id.as_deref(), event_id, count, interval_ms)).await
 }
+
+/// JPEG thumbnail of a saved capture (raw bytes, no base64) for the review grid.
+#[tauri::command]
+pub async fn capture_thumbnail(
+    state: State<'_, AppState>,
+    capture_id: i64,
+    max_edge: u32,
+) -> Result<tauri::ipc::Response, CommandError> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let path: String = db
+            .conn()
+            .query_row("SELECT path FROM captures WHERE id = ?1", [capture_id], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        crate::capture::thumbnail::thumbnail_jpeg(std::path::Path::new(&path), max_edge, 82)
+    })
+    .await
+    .map_err(|e| CommandError(e.to_string()))?
+    .map(tauri::ipc::Response::new)
+    .map_err(CommandError)
+}
