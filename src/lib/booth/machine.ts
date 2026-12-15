@@ -14,6 +14,8 @@ export interface MachineConfig {
   maxRetakes: number;
   inactivityMs: number;
   thanksMs: number;
+  /** Thanks duration while a share QR is pending or on screen, so the guest has time to scan it. */
+  thanksQrMs: number;
   copies: number;
 }
 
@@ -27,6 +29,7 @@ export interface MachineConfigInput {
 }
 
 export const THANKS_MS = 8_000;
+export const THANKS_QR_MS = 25_000;
 
 export function buildMachineConfig(s: MachineConfigInput, slots: number): MachineConfig {
   return {
@@ -37,6 +40,7 @@ export function buildMachineConfig(s: MachineConfigInput, slots: number): Machin
     maxRetakes: s.maxRetakes,
     inactivityMs: s.inactivityTimeoutSeconds * 1000,
     thanksMs: THANKS_MS,
+    thanksQrMs: THANKS_QR_MS,
     copies: s.copies,
   };
 }
@@ -54,6 +58,8 @@ export type Phase =
 
 export type ErrorKind = "camera" | "compose";
 export type PrintWarning = "paperOut" | "other" | "limit";
+/** Mirror of the Thanks-screen QR state (see shareQr.ts); only decides how long thanks stays up. */
+export type ShareHold = "off" | "pending" | "ready" | "offline";
 
 export interface BoothState {
   phase: Phase;
@@ -69,6 +75,7 @@ export interface BoothState {
   compositionId: number | null;
   error: ErrorKind | null;
   printWarning: PrintWarning | null;
+  share: ShareHold;
   lastActivityAt: number;
   phaseSince: number;
 }
@@ -86,6 +93,7 @@ export type BoothEvent = { now: number } & (
   | { type: "retry" }
   | { type: "cameraStatus"; ok: boolean }
   | { type: "configChanged"; config: MachineConfig }
+  | { type: "shareState"; share: ShareHold }
   | { type: "captureDone"; session: number; captureId: number }
   | { type: "captureFailed"; session: number }
   | { type: "composeDone"; session: number; compositionId: number }
@@ -118,6 +126,7 @@ export function initialState(config: MachineConfig, now = 0): BoothState {
     compositionId: null,
     error: null,
     printWarning: null,
+    share: "off",
     lastActivityAt: now,
     phaseSince: now,
   };
@@ -176,11 +185,17 @@ export function reduce(s: BoothState, e: BoothEvent): Result {
       return stay(next);
     }
 
+    case "shareState":
+      return s.phase === "thanks" ? stay({ ...s, share: e.share }) : stay(s);
+
     case "touch":
       return s.phase === "idle" ? stay(s) : stay({ ...s, lastActivityAt: e.now });
 
     case "tick": {
-      if (s.phase === "thanks" && e.now - s.phaseSince >= s.config.thanksMs) return toIdle(s, e.now);
+      if (s.phase === "thanks") {
+        const holding = s.share === "pending" || s.share === "ready";
+        if (e.now - s.phaseSince >= (holding ? s.config.thanksQrMs : s.config.thanksMs)) return toIdle(s, e.now);
+      }
       if (INTERACTIVE.includes(s.phase) && e.now - s.lastActivityAt >= s.config.inactivityMs) return toIdle(s, e.now);
       return stay(s);
     }

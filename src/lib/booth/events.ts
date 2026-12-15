@@ -22,6 +22,15 @@ export interface EventOverrides {
   thanksText: string | null;
   phoneText: string | null;
   branding: Branding;
+  upload: UploadChoices;
+}
+
+/** What to send to Drive for the event. */
+export interface UploadChoices {
+  strips: boolean;
+  rawPhotos: boolean;
+  /** Videos and GIFs. */
+  media: boolean;
 }
 
 export interface EventInput {
@@ -43,6 +52,7 @@ export interface EventRecord extends EventInput {
   designRemoteId: string | null;
   designOverlayPath: string | null;
   driveFolderId: string | null;
+  driveFolderUrl: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -88,6 +98,9 @@ export interface EventForm {
   maxPrints: string;
   maxSessions: string;
   hardStop: string;
+  uploadStrips: boolean;
+  uploadRawPhotos: boolean;
+  uploadMedia: boolean;
 }
 
 export const emptyForm = (layoutId = ""): EventForm => ({
@@ -107,6 +120,9 @@ export const emptyForm = (layoutId = ""): EventForm => ({
   maxPrints: "",
   maxSessions: "",
   hardStop: "",
+  uploadStrips: true,
+  uploadRawPhotos: false,
+  uploadMedia: false,
 });
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -147,6 +163,7 @@ export function formToInput(f: EventForm): EventInput {
       thanksText: optText(f.thanksText),
       phoneText: optText(f.phoneText),
       branding: { title: optText(f.brandingTitle), accentColor: optText(f.accentColor) },
+      upload: { strips: f.uploadStrips, rawPhotos: f.uploadRawPhotos, media: f.uploadMedia },
     },
     maxPrints: optInt(f.maxPrints),
     maxSessions: optInt(f.maxSessions),
@@ -174,6 +191,9 @@ export function eventToForm(e: EventRecord): EventForm {
     maxPrints: n(e.maxPrints),
     maxSessions: n(e.maxSessions),
     hardStop: e.hardStopAt === null ? "" : msToLocalInput(e.hardStopAt),
+    uploadStrips: o.upload?.strips ?? true,
+    uploadRawPhotos: o.upload?.rawPhotos ?? false,
+    uploadMedia: o.upload?.media ?? false,
   };
 }
 
@@ -189,7 +209,7 @@ const HEX = /^#[0-9a-fA-F]{6}$/;
 export function validateEventForm(f: EventForm): FormErrors {
   const errors: FormErrors = {};
   const len = (s: string) => [...s].length;
-  const range = (field: keyof EventForm, min: number, max: number) => {
+  const range = (field: Exclude<keyof EventForm, "uploadStrips" | "uploadRawPhotos" | "uploadMedia">, min: number, max: number) => {
     if (f[field].trim() === "") return;
     const v = Number(f[field]);
     if (!Number.isInteger(v) || v < min || v > max) errors[field] = { key: "errRange", params: { min, max } };

@@ -11,6 +11,9 @@ interface Props {
   onSaved: (s: BoothSettings) => void;
   onOpenEvents: () => void;
   onOpenStats: () => void;
+  onOpenUploads: () => void;
+  /** Uploads waiting for Drive (badge). */
+  pendingUploads: number;
   onClose: () => void;
 }
 
@@ -32,7 +35,7 @@ function Field({ label, error, children }: { label: string; error?: string; chil
 
 const msg = (e: unknown) => String(e instanceof Error ? e.message : e);
 
-export default function SettingsScreen({ initial, onSaved, onOpenEvents, onOpenStats, onClose }: Props) {
+export default function SettingsScreen({ initial, onSaved, onOpenEvents, onOpenStats, onOpenUploads, pendingUploads, onClose }: Props) {
   const [draft, setDraft] = useState<BoothSettings>(initial);
   const [cameras, setCameras] = useState<CameraDevice[]>([]);
   const [layouts, setLayouts] = useState<LayoutInfo[]>([]);
@@ -119,6 +122,10 @@ export default function SettingsScreen({ initial, onSaved, onOpenEvents, onOpenS
           </button>
           <button type="button" className="btn btn-secondary" onClick={onOpenStats}>
             {t("openStats")}
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={onOpenUploads}>
+            {t("uploadsTitle")}
+            {pendingUploads > 0 && <span className="badge badge-count">{pendingUploads}</span>}
           </button>
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             {t("settingsClose")}

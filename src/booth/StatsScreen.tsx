@@ -156,6 +156,8 @@ export default function StatsScreen({ t, initialEventId, onClose }: Props) {
             <Card label={t("statPrints")} value={String(stats.printsTotal)} />
             <Card label={t("statPrintFailures")} value={String(stats.printJobsFailed)} />
             <Card label={t("statRetries")} value={String(stats.printRetries)} />
+            <Card label={t("statUploadsDone")} value={String(stats.uploadsDone)} />
+            <Card label={t("statUploadsPending")} value={String(stats.uploadsPending)} detail={stats.uploadsFailed > 0 ? t("statUploadsFailed") + ": " + stats.uploadsFailed : undefined} />
             <Card label={t("statAvgDuration")} value={formatDuration(stats.avgSessionSeconds)} />
             <Card label={t("statPeakHour")} value={formatHour(stats.peakHour)} />
             <Card label={t("statPaper")} value={formatRolls(stats.paperRollsUsed)} detail={t("statPaperDetail", { n: stats.paperRollsNeeded })} />

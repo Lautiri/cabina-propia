@@ -3,6 +3,7 @@ import { captureThumbnailUrl } from "../lib/booth/api";
 import type { TFunction } from "../lib/booth/i18n";
 import type { BoothState } from "../lib/booth/machine";
 import type { EffectiveSettings } from "../lib/booth/events";
+import type { QrState } from "../lib/booth/shareQr";
 import type { Send } from "./useBooth";
 
 interface ScreenProps {
@@ -10,6 +11,8 @@ interface ScreenProps {
   settings: EffectiveSettings;
   /** Translated reason the booth cannot start a session (event limits), if any. */
   blocked?: string | null;
+  /** Share QR of the Thanks screen; `off` when this guest has no upload. */
+  qr?: QrState;
   t: TFunction;
   send: Send;
 }
@@ -155,7 +158,7 @@ export function ProgressScreen({ state, t }: ScreenProps) {
   );
 }
 
-export function ThanksScreen({ state, settings, t }: ScreenProps) {
+export function ThanksScreen({ state, settings, t, qr }: ScreenProps) {
   const warning =
     state.printWarning === "paperOut"
       ? t("warnPaperOut")
@@ -169,6 +172,19 @@ export function ThanksScreen({ state, settings, t }: ScreenProps) {
       <span className="cta">{t("thanksTitle")}</span>
       <span className="hint">{settings.thanksText.trim() || t("thanksBody")}</span>
       {settings.phoneText.trim() && <span className="hint">{settings.phoneText}</span>}
+      {qr?.status === "ready" && (
+        <div className="share-qr">
+          <div className="share-qr-code" role="img" aria-label={t("shareScan")} dangerouslySetInnerHTML={{ __html: qr.qrSvg }} />
+          <span className="hint">{t("shareScan")}</span>
+        </div>
+      )}
+      {qr?.status === "pending" && (
+        <div className="share-qr" role="status">
+          <div className="spinner" />
+          <span className="hint">{t("shareUploading")}</span>
+        </div>
+      )}
+      {qr?.status === "offline" && <p className="notice">{t("shareOffline")}</p>}
       {warning && (
         <p className="notice" role="alert">
           {warning}

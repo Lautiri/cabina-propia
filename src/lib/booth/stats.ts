@@ -16,6 +16,10 @@ export interface Stats {
   printJobsDone: number;
   printJobsFailed: number;
   printRetries: number;
+  /** Drive uploads of the scope. */
+  uploadsDone: number;
+  uploadsPending: number;
+  uploadsFailed: number;
   avgSessionSeconds: number | null;
   /** 24 entries: sessions started per local hour. */
   hourly: number[];

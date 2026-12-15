@@ -91,6 +91,20 @@ describe("form <-> input conversion", () => {
     expect(eventToForm(rec)).toEqual(form);
   });
 
+  it("upload choices default to strips only and survive the round trip", () => {
+    expect(formToInput(valid()).overrides.upload).toEqual({ strips: true, rawPhotos: false, media: false });
+    const form = valid({ uploadStrips: false, uploadRawPhotos: true, uploadMedia: true });
+    const rec = { ...formToInput(form), id: 1, status: "draft" } as EventRecord;
+    expect(eventToForm(rec)).toEqual(form);
+  });
+
+  it("records stored before upload choices existed fall back to the defaults", () => {
+    const rec = { ...formToInput(valid()), id: 1, status: "draft" } as EventRecord;
+    const legacy = { ...rec, overrides: { ...rec.overrides, upload: undefined } } as unknown as EventRecord;
+    const f = eventToForm(legacy);
+    expect([f.uploadStrips, f.uploadRawPhotos, f.uploadMedia]).toEqual([true, false, false]);
+  });
+
   it("local datetime <-> ms is symmetric", () => {
     const ms = localInputToMs("2026-05-02T03:30");
     expect(ms).not.toBeNull();

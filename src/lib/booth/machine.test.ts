@@ -17,6 +17,7 @@ const cfg: MachineConfig = {
   maxRetakes: 1,
   inactivityMs: 30_000,
   thanksMs: 8_000,
+  thanksQrMs: 25_000,
   copies: 1,
 };
 
@@ -284,6 +285,46 @@ describe("composing and printing", () => {
     s = apply(s, { type: "printResult", session: s.session, ok: true, now: 2000 });
     expect(apply(s, { type: "tick", now: 2000 + 7_999 }).phase).toBe("thanks");
     expect(apply(s, { type: "tick", now: 2000 + 8_000 }).phase).toBe("idle");
+  });
+});
+
+describe("thanks with a share QR", () => {
+  const thanks = () => {
+    let s = apply(capturedAll(), { type: "accept", now: T });
+    s = apply(s, { type: "composeDone", session: s.session, compositionId: 7, now: T });
+    return apply(s, { type: "printResult", session: s.session, ok: true, now: 2000 });
+  };
+
+  it("keeps thanks up longer while the QR is pending or ready so the guest can scan it", () => {
+    for (const share of ["pending", "ready"] as const) {
+      const s = apply(thanks(), { type: "shareState", share, now: 2100 });
+      expect(apply(s, { type: "tick", now: 2000 + 8_000 }).phase, share).toBe("thanks");
+      expect(apply(s, { type: "tick", now: 2000 + 24_999 }).phase, share).toBe("thanks");
+      expect(apply(s, { type: "tick", now: 2000 + 25_000 }).phase, share).toBe("idle");
+    }
+  });
+
+  it("offline or off uses the normal duration", () => {
+    for (const share of ["off", "offline"] as const) {
+      const s = apply(thanks(), { type: "shareState", share, now: 2100 });
+      expect(apply(s, { type: "tick", now: 2000 + 8_000 }).phase, share).toBe("idle");
+    }
+  });
+
+  it("ignores the share state outside thanks and starts clean for the next guest", () => {
+    const idle = initialState(cfg);
+    expect(apply(idle, { type: "shareState", share: "ready", now: T }).share).toBe("off");
+    const s = apply(thanks(), { type: "shareState", share: "ready", now: 2100 });
+    const next = apply(s, { type: "reset", now: 3000 });
+    expect(next.share).toBe("off");
+  });
+
+  it("thanks config defaults to a longer QR duration", () => {
+    const c = buildMachineConfig(
+      { countdownSeconds: 3, shotsPerSession: 3, delayBetweenShotsMs: 1000, maxRetakes: 1, inactivityTimeoutSeconds: 60, copies: 1 },
+      3,
+    );
+    expect(c.thanksQrMs).toBeGreaterThan(c.thanksMs);
   });
 });
 

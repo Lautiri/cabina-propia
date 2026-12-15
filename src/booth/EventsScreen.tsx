@@ -28,6 +28,9 @@ interface Props {
   onClose: () => void;
 }
 
+type UploadFlag = "uploadStrips" | "uploadRawPhotos" | "uploadMedia";
+type TextKey = Exclude<keyof EventForm, UploadFlag>;
+
 const STATUS_KEY: Record<EventStatus, TKey> = { draft: "statusDraft", active: "statusActive", closed: "statusClosed" };
 
 function Field({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
@@ -109,19 +112,19 @@ export default function EventsScreen({ t, onChanged, onOpenStats, onClose }: Pro
 
   if (editing) {
     const form = editing.form;
-    const set = (key: keyof EventForm) => (e: { target: { value: string } }) =>
+    const set = (key: TextKey) => (e: { target: { value: string } }) =>
       setEditing({ ...editing, form: { ...form, [key]: e.target.value } });
-    const text = (key: keyof EventForm, label: TKey, type = "text") => (
+    const text = (key: TextKey, label: TKey, type = "text") => (
       <Field label={t(label)} error={errText(key)}>
         <input type={type} maxLength={type === "text" ? 120 : undefined} value={form[key]} onChange={set(key)} />
       </Field>
     );
-    const limited = (key: keyof EventForm, label: TKey) => (
+    const limited = (key: TextKey, label: TKey) => (
       <Field label={t(label)} error={errText(key)}>
         <input type="number" min={1} step={1} value={form[key]} onChange={set(key)} />
       </Field>
     );
-    const overrideText = (key: keyof EventForm, label: TKey) => (
+    const overrideText = (key: TextKey, label: TKey) => (
       <Field label={t(label)} error={errText(key)}>
         <input type="text" maxLength={MAX_TEXT_CHARS} value={form[key]} onChange={set(key)} />
       </Field>
@@ -178,6 +181,15 @@ export default function EventsScreen({ t, onChanged, onOpenStats, onClose }: Pro
           {text("accentColor", "accentColor")}
         </section>
         <section>
+          <h2>{t("sectionUploads")}</h2>
+          {(["uploadStrips", "uploadRawPhotos", "uploadMedia"] as const).map((key) => (
+            <label key={key} className="field field-check">
+              <input type="checkbox" checked={form[key]} onChange={(e) => setEditing({ ...editing, form: { ...form, [key]: e.target.checked } })} />
+              <span className="field-label">{t(key)}</span>
+            </label>
+          ))}
+        </section>
+        <section>
           <h2>{t("sectionLimits")}</h2>
           {limited("maxPrints", "maxPrints")}
           {limited("maxSessions", "maxSessions")}
@@ -214,6 +226,11 @@ export default function EventsScreen({ t, onChanged, onOpenStats, onClose }: Pro
               <strong>{e.name}</strong>
               <span className="event-status">{t(STATUS_KEY[e.status])}</span>
               <span>{[e.clientName, e.startsAt?.replace("T", " ")].filter(Boolean).join(" - ")}</span>
+              {e.driveFolderUrl && (
+                <span className="event-drive">
+                  {t("driveFolder")}: {e.driveFolderUrl}
+                </span>
+              )}
             </div>
             <div className="settings-actions">
               {e.status !== "closed" && (

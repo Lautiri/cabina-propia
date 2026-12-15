@@ -13,11 +13,13 @@ import { isOperatorShortcut, isTopLeftCorner, registerCornerTap } from "../lib/b
 import { DEFAULT_SETTINGS, type BoothSettings } from "../lib/booth/settings";
 import { listCameras } from "../lib/camera";
 import { listLayouts } from "../lib/compositor";
+import { getUploadCounts, subscribeUploads } from "../lib/booth/uploads";
 import EventsScreen from "./EventsScreen";
 import LivePreview from "./LivePreview";
 import PinDialog from "./PinDialog";
 import SettingsScreen from "./SettingsScreen";
 import StatsScreen from "./StatsScreen";
+import UploadsScreen from "./UploadsScreen";
 import {
   CapturingScreen,
   CountdownScreen,
@@ -29,9 +31,10 @@ import {
   ThanksScreen,
 } from "./screens";
 import { useBooth } from "./useBooth";
+import { useShareQr } from "./useShareQr";
 import "./booth.css";
 
-type View = "booth" | "pin" | "settings" | "events" | "stats";
+type View = "booth" | "pin" | "settings" | "events" | "stats" | "uploads";
 
 /** Phases where the guest should see the live camera behind the UI. */
 const SHOWS_PREVIEW = new Set(["idle", "countdown", "capturing"]);
@@ -45,6 +48,15 @@ export default function BoothApp() {
   const [firstCamera, setFirstCamera] = useState<string | undefined>();
   const [view, setView] = useState<View>("booth");
   const [statsEventId, setStatsEventId] = useState<number | null>(null);
+  const [pendingUploads, setPendingUploads] = useState(0);
+
+  // Badge of the operator menu: initial count, then pushes (no polling).
+  useEffect(() => {
+    void getUploadCounts().then((c) => setPendingUploads(c.pending), () => undefined);
+    return subscribeUploads((e) => {
+      if (e.type === "counts") setPendingUploads(e.counts.pending);
+    });
+  }, []);
 
   const refresh = useCallback(async () => {
     const s = await loadSettings().catch(() => DEFAULT_SETTINGS);
@@ -71,6 +83,7 @@ export default function BoothApp() {
       setView={setView}
       statsEventId={statsEventId}
       setStatsEventId={setStatsEventId}
+      pendingUploads={pendingUploads}
       onSaved={(s) => {
         setSettings(s);
         void refresh();
@@ -89,13 +102,19 @@ interface BoothProps {
   setView: (v: View) => void;
   statsEventId: number | null;
   setStatsEventId: (id: number | null) => void;
+  pendingUploads: number;
   onSaved: (s: BoothSettings) => void;
   onRefresh: () => void;
 }
 
-function Booth({ settings, flow, slots, deviceId, view, setView, statsEventId, setStatsEventId, onSaved, onRefresh }: BoothProps) {
+function Booth({ settings, flow, slots, deviceId, view, setView, statsEventId, setStatsEventId, pendingUploads, onSaved, onRefresh }: BoothProps) {
   const [gate, setGate] = useState<LimitCode | null>(null);
   const { state, send } = useBooth(flow, slots, deviceId, setGate);
+  const qr = useShareQr(state.phase, state.compositionId);
+  // Thanks stays up longer while the QR is pending or on screen.
+  useEffect(() => {
+    send({ type: "shareState", share: qr.status });
+  }, [qr.status, send]);
   const t = useMemo(() => makeT(flow.language), [flow.language]);
   const tOperator = useMemo(() => makeT(settings.language), [settings.language]);
   const tapsRef = useRef<number[]>([]);
@@ -151,6 +170,8 @@ function Booth({ settings, flow, slots, deviceId, view, setView, statsEventId, s
           setStatsEventId(null);
           setView("stats");
         }}
+        onOpenUploads={() => setView("uploads")}
+        pendingUploads={pendingUploads}
         onClose={() => {
           send({ type: "reset" });
           setView("booth");
@@ -172,12 +193,15 @@ function Booth({ settings, flow, slots, deviceId, view, setView, statsEventId, s
       />
     );
   }
+  if (view === "uploads") {
+    return <UploadsScreen t={tOperator} onClose={() => setView("settings")} />;
+  }
   if (view === "stats") {
     return <StatsScreen t={tOperator} initialEventId={statsEventId} onClose={() => setView("settings")} />;
   }
 
   const blocked = gate ? t(limitMessageKey(gate)) : null;
-  const props = { state, settings: flow, t, send, blocked };
+  const props = { state, settings: flow, t, send, blocked, qr };
   const showPreview = SHOWS_PREVIEW.has(state.phase);
   const accent = flow.branding.accentColor;
   return (
