@@ -13,6 +13,7 @@ use serde::Serialize;
 use super::{Calibration, PaperSpec, PrintError, PrintOptions, PrinterBackend, PrinterStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
 use crate::db::{Db, DbError};
+use crate::events::limits::{self, LimitCode};
 
 pub const SETTING_PAPER: &str = "print.paper";
 pub const SETTING_OVERSCAN_PCT: &str = "print.overscan_pct";
@@ -136,6 +137,9 @@ pub enum QueueError {
     InvalidCopies,
     #[error("copies limit reached for this event ({used} of {limit} used)")]
     CopiesLimit { limit: u32, used: u32 },
+    /// Display is the stable limit code (`event_print_limit`) the guest UI maps to a message.
+    #[error("{0}")]
+    EventLimit(LimitCode),
     #[error("job {id} is {state:?} and cannot {action}")]
     InvalidState { id: i64, state: JobState, action: &'static str },
     #[error(transparent)]
@@ -223,8 +227,10 @@ impl PrintQueue {
                 Some(id) => (id, true),
                 None => {
                     self.check_copies_limit(&conn, composition_id, copies)?;
+                    self.check_event_limit(&conn, composition_id, copies)?;
                     conn.execute(
-                        "INSERT INTO print_jobs (composition_id, printer, copies, state, enqueued_at) VALUES (?1, ?2, ?3, 'queued', ?4)",
+                        "INSERT INTO print_jobs (composition_id, printer, copies, state, enqueued_at, event_id)
+                         VALUES (?1, ?2, ?3, 'queued', ?4, (SELECT event_id FROM compositions WHERE id = ?1))",
                         params![composition_id, printer, copies, now],
                     )?;
                     (conn.last_insert_rowid(), false)
@@ -252,6 +258,13 @@ impl PrintQueue {
             return Err(QueueError::CopiesLimit { limit, used });
         }
         Ok(())
+    }
+
+    /// The event's own `max_prints` budget (distinct from the global copies cap above).
+    fn check_event_limit(&self, conn: &Connection, composition_id: i64, copies: u32) -> Result<(), QueueError> {
+        let event_id: Option<i64> =
+            conn.query_row("SELECT event_id FROM compositions WHERE id = ?1", [composition_id], |r| r.get(0)).optional()?.flatten();
+        limits::check_print(conn, event_id, copies).map_err(QueueError::EventLimit)
     }
 
     pub fn get(&self, id: i64) -> Result<PrintJob, QueueError> {
@@ -294,6 +307,7 @@ impl PrintQueue {
             let conn = self.db.conn();
             if let Some(c) = job.composition_id {
                 self.check_copies_limit(&conn, c, job.copies)?;
+                self.check_event_limit(&conn, c, job.copies)?;
             }
             conn.execute(
                 "UPDATE print_jobs SET state='queued', attempts=0, last_error=NULL, next_attempt_at=NULL, finished_at=NULL,
@@ -891,6 +905,42 @@ mod tests {
         f.queue.enqueue(c3, None, 3).unwrap();
         // One more copy still fits for the first event.
         f.queue.enqueue(c2, None, 1).unwrap();
+    }
+
+    #[test]
+    fn enqueue_records_the_event_and_enforces_the_event_print_limit() {
+        let f = fixture();
+        let ev = f.event();
+        f.db.conn().execute("UPDATE events SET max_prints = 3 WHERE id = ?1", [ev]).unwrap();
+        let c1 = f.composition(Some(ev));
+        let c2 = f.composition(Some(ev));
+        let free = f.composition(None);
+        let job = f.queue.enqueue(c1, None, 2).unwrap().job;
+        let event_id: Option<i64> = f.db.conn().query_row("SELECT event_id FROM print_jobs WHERE id = ?1", [job.id], |r| r.get(0)).unwrap();
+        assert_eq!(event_id, Some(ev));
+        match f.queue.enqueue(c2, None, 2) {
+            Err(QueueError::EventLimit(LimitCode::EventPrintLimit)) => {}
+            r => panic!("expected event limit, got {r:?}"),
+        }
+        assert_eq!(QueueError::EventLimit(LimitCode::EventPrintLimit).to_string(), "event_print_limit");
+        f.queue.enqueue(c2, None, 1).unwrap();
+        // "No event" compositions are never limited and record NULL.
+        let id = f.queue.enqueue(free, None, 9).unwrap().job.id;
+        let none: Option<i64> = f.db.conn().query_row("SELECT event_id FROM print_jobs WHERE id = ?1", [id], |r| r.get(0)).unwrap();
+        assert_eq!(none, None);
+    }
+
+    #[test]
+    fn retry_is_blocked_when_the_event_budget_was_reused() {
+        let f = fixture();
+        let ev = f.event();
+        f.db.conn().execute("UPDATE events SET max_prints = 2 WHERE id = ?1", [ev]).unwrap();
+        let c1 = f.composition(Some(ev));
+        let c2 = f.composition(Some(ev));
+        let id = f.queue.enqueue(c1, None, 2).unwrap().job.id;
+        f.queue.cancel(id).unwrap();
+        f.queue.enqueue(c2, None, 2).unwrap();
+        assert!(matches!(f.queue.retry(id), Err(QueueError::EventLimit(LimitCode::EventPrintLimit))));
     }
 
     #[test]

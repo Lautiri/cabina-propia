@@ -3,6 +3,7 @@ pub mod capture;
 pub mod commands;
 pub mod compositor;
 pub mod db;
+pub mod events;
 pub mod printing;
 pub mod state;
 
@@ -70,6 +71,20 @@ pub fn run() {
             commands::booth::change_operator_pin,
             commands::booth::operator_pin_is_default,
             commands::booth::print_test_page,
+            commands::events::list_events,
+            commands::events::create_event,
+            commands::events::update_event,
+            commands::events::activate_event,
+            commands::events::close_event,
+            commands::events::delete_event,
+            commands::events::get_active_event,
+            commands::events::get_effective_settings,
+            commands::events::get_start_gate,
+            commands::events::start_session,
+            commands::events::finish_session,
+            commands::events::get_event_stats,
+            commands::events::get_global_stats,
+            commands::events::export_event_csv,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

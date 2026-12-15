@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::capture::service::{CameraFactory, CaptureService};
 use crate::compositor::service::CompositionService;
 use crate::db::Db;
+use crate::events::service::EventService;
 use crate::printing::queue::{PrintQueue, PrintWorker, QueueConfig, SystemClock};
 use crate::printing::PrinterBackend;
 
@@ -18,6 +19,7 @@ pub struct AppState {
     pub compositions: Arc<CompositionService>,
     pub layouts_dir: Option<PathBuf>,
     pub printing: Arc<PrintQueue>,
+    pub events: Arc<EventService>,
     printing_backend: Arc<dyn PrinterBackend>,
     _print_worker: PrintWorker,
 }
@@ -41,8 +43,13 @@ impl AppState {
         if let Err(e) = printing.recover() {
             eprintln!("print queue recovery failed: {e}");
         }
+        let events = Arc::new(EventService::new(db.clone(), Arc::new(SystemClock)));
+        // Sessions left open by a crash can never finish.
+        if let Err(e) = events.abandon_open_sessions() {
+            eprintln!("session recovery failed: {e}");
+        }
         let _print_worker = PrintWorker::spawn(printing.clone());
-        Self { db, capture, compositions, layouts_dir: Some(layouts_dir), printing, printing_backend: printer_backend, _print_worker }
+        Self { db, capture, compositions, layouts_dir: Some(layouts_dir), printing, events, printing_backend: printer_backend, _print_worker }
     }
 }
 

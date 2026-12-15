@@ -10,6 +10,7 @@ use crate::db::{Db, DbError};
 pub mod booth;
 pub mod camera;
 pub mod compositor;
+pub mod events;
 pub mod print;
 pub mod settings;
 

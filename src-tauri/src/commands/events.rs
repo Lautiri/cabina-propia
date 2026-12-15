@@ -1,0 +1,108 @@
+//! Events, sessions and statistics. Thin wrappers over [`crate::events`].
+
+use std::path::PathBuf;
+
+use serde::Serialize;
+use tauri::{AppHandle, Manager, State};
+
+use super::CommandError;
+use crate::events::model::{EffectiveSettings, Event, EventInput};
+use crate::events::service::{EventError, FinishSession, SessionRecord};
+use crate::events::stats::Stats;
+use crate::state::AppState;
+
+impl From<EventError> for CommandError {
+    fn from(e: EventError) -> Self {
+        Self(e.to_string())
+    }
+}
+
+#[tauri::command]
+pub fn list_events(state: State<'_, AppState>) -> Result<Vec<Event>, CommandError> {
+    Ok(state.events.list()?)
+}
+
+#[tauri::command]
+pub fn create_event(state: State<'_, AppState>, input: EventInput) -> Result<Event, CommandError> {
+    Ok(state.events.create(&input)?)
+}
+
+#[tauri::command]
+pub fn update_event(state: State<'_, AppState>, id: i64, input: EventInput) -> Result<Event, CommandError> {
+    Ok(state.events.update(id, &input)?)
+}
+
+#[tauri::command]
+pub fn activate_event(state: State<'_, AppState>, id: i64) -> Result<Event, CommandError> {
+    Ok(state.events.activate(id)?)
+}
+
+/// `tz_offset_minutes` (minutes east of UTC) shifts the hour buckets of the stored summary.
+#[tauri::command]
+pub fn close_event(state: State<'_, AppState>, id: i64, tz_offset_minutes: i32) -> Result<Event, CommandError> {
+    Ok(state.events.close(id, tz_offset_minutes)?)
+}
+
+#[tauri::command]
+pub fn delete_event(state: State<'_, AppState>, id: i64) -> Result<(), CommandError> {
+    Ok(state.events.delete(id)?)
+}
+
+#[tauri::command]
+pub fn get_active_event(state: State<'_, AppState>) -> Result<Option<Event>, CommandError> {
+    Ok(state.events.active()?)
+}
+
+/// Global settings overlaid with the active event's overrides: what the guest flow runs with.
+#[tauri::command]
+pub fn get_effective_settings(state: State<'_, AppState>) -> Result<EffectiveSettings, CommandError> {
+    Ok(state.events.effective_settings()?)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartGate {
+    pub allowed: bool,
+    /// Stable limit code (`event_print_limit`, `event_session_limit`, `event_hard_stop`) when blocked.
+    pub reason: Option<String>,
+}
+
+#[tauri::command]
+pub fn get_start_gate(state: State<'_, AppState>) -> Result<StartGate, CommandError> {
+    match state.events.start_gate() {
+        Ok(()) => Ok(StartGate { allowed: true, reason: None }),
+        Err(EventError::Limit(code)) => Ok(StartGate { allowed: false, reason: Some(code.code().into()) }),
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[tauri::command]
+pub fn start_session(state: State<'_, AppState>) -> Result<SessionRecord, CommandError> {
+    Ok(state.events.start_session()?)
+}
+
+#[tauri::command]
+pub fn finish_session(state: State<'_, AppState>, id: i64, result: FinishSession) -> Result<(), CommandError> {
+    Ok(state.events.finish_session(id, &result)?)
+}
+
+#[tauri::command]
+pub fn get_event_stats(state: State<'_, AppState>, id: i64, tz_offset_minutes: i32) -> Result<Stats, CommandError> {
+    Ok(state.events.event_stats(id, tz_offset_minutes)?)
+}
+
+#[tauri::command]
+pub fn get_global_stats(state: State<'_, AppState>, tz_offset_minutes: i32) -> Result<Stats, CommandError> {
+    Ok(state.events.global_stats(tz_offset_minutes)?)
+}
+
+/// Writes the CSV under `<app data>/exports` and returns its absolute path.
+#[tauri::command]
+pub async fn export_event_csv(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<String, CommandError> {
+    let dir: PathBuf = app.path().app_data_dir().map_err(|e| CommandError(e.to_string()))?.join("exports");
+    let events = state.events.clone();
+    let path = tauri::async_runtime::spawn_blocking(move || events.export_event_csv(id, &dir))
+        .await
+        .map_err(|e| CommandError(e.to_string()))??;
+    Ok(path.to_string_lossy().into_owned())
+}

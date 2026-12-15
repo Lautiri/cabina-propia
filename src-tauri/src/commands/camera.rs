@@ -70,6 +70,7 @@ pub async fn capture_still(
     device_id: Option<String>,
     event_id: Option<i64>,
 ) -> Result<CaptureRecord, CommandError> {
+    let event_id = state.events.resolve_event_id(event_id);
     blocking(state.capture.clone(), move |s| s.capture_still(device_id.as_deref(), event_id)).await
 }
 
@@ -81,6 +82,7 @@ pub async fn capture_burst(
     device_id: Option<String>,
     event_id: Option<i64>,
 ) -> Result<Vec<CaptureRecord>, CommandError> {
+    let event_id = state.events.resolve_event_id(event_id);
     blocking(state.capture.clone(), move |s| s.capture_burst(device_id.as_deref(), event_id, count, interval_ms)).await
 }
 

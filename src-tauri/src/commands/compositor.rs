@@ -35,8 +35,9 @@ pub fn list_recent_captures(state: State<'_, AppState>, limit: u32) -> Result<Ve
 #[tauri::command]
 pub async fn compose_strip(
     state: State<'_, AppState>,
-    request: ComposeRequest,
+    mut request: ComposeRequest,
 ) -> Result<CompositionRecord, CommandError> {
+    request.event_id = state.events.resolve_event_id(request.event_id);
     let svc = state.compositions.clone();
     tauri::async_runtime::spawn_blocking(move || svc.compose_strip(&request))
         .await
