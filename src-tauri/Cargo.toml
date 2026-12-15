@@ -27,6 +27,8 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 thiserror = "2.0.21"
 fast_image_resize = "6.2.0"
 ab_glyph = "0.2.33"
+sha2 = "0.11"
+getrandom = "0.4"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

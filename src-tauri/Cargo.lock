@@ -347,11 +347,13 @@ version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "fast_image_resize",
+ "getrandom 0.4.4",
  "image",
  "nokhwa",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-opener",

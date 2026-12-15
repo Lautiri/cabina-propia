@@ -4,6 +4,7 @@ pub mod fake;
 pub mod geometry;
 pub mod queue;
 pub mod status;
+pub mod testpage;
 #[cfg(windows)]
 pub mod windows_gdi;
 

@@ -1,3 +1,4 @@
+pub mod booth;
 pub mod capture;
 pub mod commands;
 pub mod compositor;
@@ -62,6 +63,12 @@ pub fn run() {
             commands::print::subscribe_print_events,
             commands::settings::get_setting,
             commands::settings::set_setting,
+            commands::booth::get_booth_settings,
+            commands::booth::save_booth_settings,
+            commands::booth::verify_operator_pin,
+            commands::booth::change_operator_pin,
+            commands::booth::operator_pin_is_default,
+            commands::booth::print_test_page,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

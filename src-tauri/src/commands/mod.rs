@@ -7,6 +7,7 @@ use crate::capture::service::PreviewOptions;
 use crate::capture::{CaptureError, Resolution};
 use crate::db::{Db, DbError};
 
+pub mod booth;
 pub mod camera;
 pub mod compositor;
 pub mod print;

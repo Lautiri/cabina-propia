@@ -1,0 +1,249 @@
+//! Typed booth settings: defaults, validation and persistence.
+//!
+//! Stored as one JSON document under [`SETTINGS_KEY`] and carries a schema version so future
+//! releases can migrate it. A few values are mirrored into the legacy per-feature keys that the
+//! preview and print queue already read.
+
+use serde::{Deserialize, Serialize};
+
+use crate::db::{Db, DbError};
+use crate::printing::queue::{calibration_key, SETTING_OVERSCAN_PCT};
+use crate::printing::Calibration;
+
+pub const SETTINGS_KEY: &str = "booth.settings";
+pub const SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BoothSettings {
+    pub schema_version: u32,
+    pub camera_device_id: Option<String>,
+    pub camera_width: u32,
+    pub camera_height: u32,
+    pub mirror_preview: bool,
+    pub countdown_seconds: u32,
+    pub shots_per_session: u32,
+    pub delay_between_shots_ms: u32,
+    pub flash: bool,
+    pub layout_id: String,
+    pub printer: Option<String>,
+    pub copies: u32,
+    pub overscan_pct: f32,
+    pub offset_x_pct: f32,
+    pub offset_y_pct: f32,
+    pub inactivity_timeout_seconds: u32,
+    pub max_retakes: u32,
+    pub welcome_text: String,
+    pub thanks_text: String,
+    pub language: String,
+}
+
+impl Default for BoothSettings {
+    fn default() -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            camera_device_id: None,
+            camera_width: 1280,
+            camera_height: 720,
+            mirror_preview: true,
+            countdown_seconds: 3,
+            shots_per_session: 4,
+            delay_between_shots_ms: 1500,
+            flash: true,
+            layout_id: "10X15-1".into(),
+            printer: None,
+            copies: 1,
+            overscan_pct: 2.0,
+            offset_x_pct: 0.0,
+            offset_y_pct: 0.0,
+            inactivity_timeout_seconds: 60,
+            max_retakes: 1,
+            welcome_text: String::new(),
+            thanks_text: String::new(),
+            language: "es".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ValidationIssue {
+    pub field: &'static str,
+    pub message: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    #[error("invalid settings: {}", .0.iter().map(|i| format!("{}: {}", i.field, i.message)).collect::<Vec<_>>().join("; "))]
+    Invalid(Vec<ValidationIssue>),
+    #[error(transparent)]
+    Db(#[from] DbError),
+}
+
+pub const MAX_TEXT_CHARS: usize = 80;
+
+impl BoothSettings {
+    pub fn validate(&self) -> Result<(), Vec<ValidationIssue>> {
+        let mut issues = Vec::new();
+        let mut bad = |field: &'static str, message: &str| issues.push(ValidationIssue { field, message: message.into() });
+        if self.schema_version != SCHEMA_VERSION {
+            bad("schemaVersion", "unsupported schema version");
+        }
+        if !(320..=7680).contains(&self.camera_width) {
+            bad("cameraWidth", "must be between 320 and 7680");
+        }
+        if !(240..=4320).contains(&self.camera_height) {
+            bad("cameraHeight", "must be between 240 and 4320");
+        }
+        if !(1..=10).contains(&self.countdown_seconds) {
+            bad("countdownSeconds", "must be between 1 and 10");
+        }
+        if !(1..=8).contains(&self.shots_per_session) {
+            bad("shotsPerSession", "must be between 1 and 8");
+        }
+        if self.delay_between_shots_ms > 10_000 {
+            bad("delayBetweenShotsMs", "must be at most 10000");
+        }
+        if self.layout_id.trim().is_empty() {
+            bad("layoutId", "is required");
+        }
+        if !(1..=10).contains(&self.copies) {
+            bad("copies", "must be between 1 and 10");
+        }
+        if !(self.overscan_pct.is_finite() && (0.0..=10.0).contains(&self.overscan_pct)) {
+            bad("overscanPct", "must be between 0 and 10");
+        }
+        if !(self.offset_x_pct.is_finite() && (-10.0..=10.0).contains(&self.offset_x_pct)) {
+            bad("offsetXPct", "must be between -10 and 10");
+        }
+        if !(self.offset_y_pct.is_finite() && (-10.0..=10.0).contains(&self.offset_y_pct)) {
+            bad("offsetYPct", "must be between -10 and 10");
+        }
+        if !(10..=600).contains(&self.inactivity_timeout_seconds) {
+            bad("inactivityTimeoutSeconds", "must be between 10 and 600");
+        }
+        if self.max_retakes > 5 {
+            bad("maxRetakes", "must be at most 5");
+        }
+        if self.welcome_text.chars().count() > MAX_TEXT_CHARS {
+            bad("welcomeText", "too long");
+        }
+        if self.thanks_text.chars().count() > MAX_TEXT_CHARS {
+            bad("thanksText", "too long");
+        }
+        if !matches!(self.language.as_str(), "es" | "en") {
+            bad("language", "must be es or en");
+        }
+        if issues.is_empty() { Ok(()) } else { Err(issues) }
+    }
+}
+
+/// Stored settings, or defaults when nothing valid is stored (a corrupt document must never brick the booth).
+pub fn load(db: &Db) -> BoothSettings {
+    match db.get_setting::<BoothSettings>(SETTINGS_KEY) {
+        Ok(Some(mut s)) if s.schema_version <= SCHEMA_VERSION => {
+            s.schema_version = SCHEMA_VERSION; // no migrations yet
+            if s.validate().is_ok() { s } else { BoothSettings::default() }
+        }
+        _ => BoothSettings::default(),
+    }
+}
+
+pub fn save(db: &Db, settings: &BoothSettings) -> Result<(), SettingsError> {
+    settings.validate().map_err(SettingsError::Invalid)?;
+    db.set_setting(SETTINGS_KEY, settings)?;
+    // Mirror into the keys the preview and print queue already read.
+    db.set_setting(crate::commands::SETTING_PREVIEW_MIRROR, &settings.mirror_preview)?;
+    db.set_setting(SETTING_OVERSCAN_PCT, &settings.overscan_pct)?;
+    if let Some(printer) = &settings.printer {
+        let key = calibration_key(printer);
+        let mut cal = db.get_setting::<Calibration>(&key).ok().flatten().unwrap_or_default();
+        cal.offset_x_pct = settings.offset_x_pct;
+        cal.offset_y_pct = settings.offset_y_pct;
+        db.set_setting(&key, &cal)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fields(s: &BoothSettings) -> Vec<&'static str> {
+        s.validate().err().unwrap_or_default().into_iter().map(|i| i.field).collect()
+    }
+
+    #[test]
+    fn defaults_are_valid() {
+        assert!(BoothSettings::default().validate().is_ok());
+        assert_eq!(BoothSettings::default().schema_version, SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn rejects_out_of_range_values_and_names_the_field() {
+        let s = BoothSettings { countdown_seconds: 0, shots_per_session: 9, copies: 0, ..Default::default() };
+        assert_eq!(fields(&s), vec!["countdownSeconds", "shotsPerSession", "copies"]);
+        let s = BoothSettings { inactivity_timeout_seconds: 5, language: "fr".into(), ..Default::default() };
+        assert_eq!(fields(&s), vec!["inactivityTimeoutSeconds", "language"]);
+    }
+
+    #[test]
+    fn rejects_non_finite_percentages() {
+        let s = BoothSettings { overscan_pct: f32::NAN, offset_x_pct: f32::INFINITY, ..Default::default() };
+        assert_eq!(fields(&s), vec!["overscanPct", "offsetXPct"]);
+    }
+
+    #[test]
+    fn rejects_too_long_texts_by_chars_not_bytes() {
+        let ok = BoothSettings { welcome_text: "ñ".repeat(MAX_TEXT_CHARS), ..Default::default() };
+        assert!(ok.validate().is_ok());
+        let bad = BoothSettings { welcome_text: "ñ".repeat(MAX_TEXT_CHARS + 1), ..Default::default() };
+        assert_eq!(fields(&bad), vec!["welcomeText"]);
+    }
+
+    #[test]
+    fn partial_json_fills_defaults() {
+        let s: BoothSettings = serde_json::from_str(r#"{"countdownSeconds":5}"#).unwrap();
+        assert_eq!(s.countdown_seconds, 5);
+        assert_eq!(s.shots_per_session, BoothSettings::default().shots_per_session);
+    }
+
+    #[test]
+    fn load_returns_defaults_when_missing_or_invalid() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!(load(&db), BoothSettings::default());
+        db.set_setting_json(SETTINGS_KEY, &serde_json::json!({"countdownSeconds": 99})).unwrap();
+        assert_eq!(load(&db), BoothSettings::default());
+        db.set_setting_json(SETTINGS_KEY, &serde_json::json!({"schemaVersion": 99})).unwrap();
+        assert_eq!(load(&db), BoothSettings::default());
+    }
+
+    #[test]
+    fn save_roundtrips_and_refuses_invalid() {
+        let db = Db::open_in_memory().unwrap();
+        let s = BoothSettings { countdown_seconds: 5, language: "en".into(), ..Default::default() };
+        save(&db, &s).unwrap();
+        assert_eq!(load(&db), s);
+        let bad = BoothSettings { copies: 99, ..Default::default() };
+        assert!(matches!(save(&db, &bad), Err(SettingsError::Invalid(_))));
+        assert_eq!(load(&db), s, "a rejected save must not overwrite the stored value");
+    }
+
+    #[test]
+    fn save_mirrors_legacy_keys_and_keeps_calibration_scale() {
+        let db = Db::open_in_memory().unwrap();
+        db.set_setting(&calibration_key("P1"), &Calibration { offset_x_pct: 0.0, offset_y_pct: 0.0, scale_pct: 1.5 }).unwrap();
+        let s = BoothSettings {
+            mirror_preview: false,
+            overscan_pct: 3.0,
+            offset_x_pct: 0.5,
+            offset_y_pct: -1.0,
+            printer: Some("P1".into()),
+            ..Default::default()
+        };
+        save(&db, &s).unwrap();
+        assert_eq!(db.get_setting::<bool>(crate::commands::SETTING_PREVIEW_MIRROR).unwrap(), Some(false));
+        assert_eq!(db.get_setting::<f32>(SETTING_OVERSCAN_PCT).unwrap(), Some(3.0));
+        let cal = db.get_setting::<Calibration>(&calibration_key("P1")).unwrap().unwrap();
+        assert_eq!((cal.offset_x_pct, cal.offset_y_pct, cal.scale_pct), (0.5, -1.0, 1.5));
+    }
+}
