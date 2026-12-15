@@ -171,6 +171,13 @@ export default function EventsScreen({ t, onChanged, onOpenStats, onClose }: Pro
         <section>
           <h2>{t("sectionOverrides")}</h2>
           <p className="notice">{t("overridesHint")}</p>
+          <Field label={t("eventMode")}>
+            <select value={form.mode} onChange={set("mode")}>
+              <option value="">{t("modeEventDefault")}</option>
+              <option value="booth">{t("modeBooth")}</option>
+              <option value="mirror">{t("modeMirror")}</option>
+            </select>
+          </Field>
           {limited("shotsPerSession", "shotsPerSession")}
           {limited("countdownSeconds", "countdownSeconds")}
           {limited("copies", "copies")}

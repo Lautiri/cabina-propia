@@ -1,5 +1,4 @@
 import { useEffect, useReducer } from "react";
-import type { Phase } from "../lib/booth/machine";
 import { initialQr, reduceQr, type QrState } from "../lib/booth/shareQr";
 import { getShareStatus, subscribeUploads } from "../lib/booth/uploads";
 
@@ -7,7 +6,7 @@ import { getShareStatus, subscribeUploads } from "../lib/booth/uploads";
  * Drives the Thanks-screen QR: asks once for the current status, then relies on the worker's pushes
  * (no polling). The 1 s tick only advances the local "waiting too long" timeout.
  */
-export function useShareQr(phase: Phase, compositionId: number | null): QrState {
+export function useShareQr(phase: string, compositionId: number | null): QrState {
   const [qr, dispatch] = useReducer(reduceQr, initialQr);
 
   useEffect(() => {

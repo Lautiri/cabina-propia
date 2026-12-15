@@ -631,3 +631,112 @@ body,
   font-weight: 700;
   margin-left: 8px;
 }
+
+/* Launcher */
+.launcher {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--u) * 4);
+  padding: calc(var(--u) * 5);
+  box-sizing: border-box;
+  text-align: center;
+  background: radial-gradient(circle at 50% 30%, #1d1535, var(--bg) 70%);
+}
+.launcher h1 {
+  font-size: calc(var(--u) * 7);
+  margin: 0;
+}
+.launcher-event {
+  margin: 0;
+  font-size: calc(var(--u) * 3);
+  opacity: 0.8;
+}
+.launcher-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 4);
+  justify-content: center;
+}
+.launcher-btn {
+  min-width: calc(var(--u) * 38);
+  padding: calc(var(--u) * 5) calc(var(--u) * 4);
+  border: 0.4vmin solid rgba(255, 255, 255, 0.25);
+  border-radius: calc(var(--u) * 3);
+  background: var(--glass);
+  color: var(--fg);
+  font: inherit;
+  font-size: calc(var(--u) * 4.5);
+  font-weight: 700;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 1);
+  cursor: pointer;
+}
+.launcher-btn small {
+  font-size: calc(var(--u) * 2);
+  font-weight: 500;
+  opacity: 0.8;
+}
+.launcher-btn.recommended {
+  border-color: var(--accent);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+.launcher-btn:focus-visible {
+  outline: 0.6vmin solid #fff;
+  outline-offset: 0.6vmin;
+}
+.launcher-operator {
+  margin-top: calc(var(--u) * 3);
+}
+.diag-score {
+  height: 2.2rem;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 0.5rem;
+  overflow: hidden;
+  position: relative;
+}
+.diag-score-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  background: var(--accent);
+  will-change: transform;
+}
+.diag-preview {
+  position: relative;
+  width: min(100%, 36rem);
+  aspect-ratio: 16 / 9;
+  background: #000;
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+.diag-roi {
+  position: absolute;
+  border: 2px dashed var(--accent);
+  box-sizing: border-box;
+  pointer-events: none;
+}
+.diag-log {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.roi-row {
+  display: flex;
+  gap: 0.5rem;
+}
+.step-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}

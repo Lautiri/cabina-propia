@@ -14,6 +14,13 @@ import { DEFAULT_SETTINGS, type BoothSettings } from "../lib/booth/settings";
 import { listCameras } from "../lib/camera";
 import { listLayouts } from "../lib/compositor";
 import { getUploadCounts, subscribeUploads } from "../lib/booth/uploads";
+import { defaultMode, resolveLaunch } from "../lib/mirror/launcher";
+import { loadLastMode, loadScript, rememberMode } from "../lib/mirror/api";
+import { DEFAULT_SCRIPT, type MirrorScript } from "../lib/mirror/script";
+import type { AppMode } from "../lib/mirror/settings";
+import MirrorGuest from "../mirror/MirrorGuest";
+import Launcher from "./Launcher";
+import TriggerDiagnostics from "./TriggerDiagnostics";
 import EventsScreen from "./EventsScreen";
 import LivePreview from "./LivePreview";
 import PinDialog from "./PinDialog";
@@ -34,7 +41,10 @@ import { useBooth } from "./useBooth";
 import { useShareQr } from "./useShareQr";
 import "./booth.css";
 
-type View = "booth" | "pin" | "settings" | "events" | "stats" | "uploads";
+type View = "booth" | "pin" | "settings" | "events" | "stats" | "uploads" | "diagnostics";
+
+/** What the app is showing: the launcher, or one of the two guest experiences. */
+type Shell = "launcher" | AppMode;
 
 /** Phases where the guest should see the live camera behind the UI. */
 const SHOWS_PREVIEW = new Set(["idle", "countdown", "capturing"]);
@@ -49,6 +59,9 @@ export default function BoothApp() {
   const [view, setView] = useState<View>("booth");
   const [statsEventId, setStatsEventId] = useState<number | null>(null);
   const [pendingUploads, setPendingUploads] = useState(0);
+  const [shell, setShell] = useState<Shell | null>(null);
+  const [script, setScript] = useState<MirrorScript>(DEFAULT_SCRIPT);
+  const booting = useRef(true);
 
   // Badge of the operator menu: initial count, then pushes (no polling).
   useEffect(() => {
@@ -63,6 +76,13 @@ export default function BoothApp() {
     const eff = await loadEffectiveSettings().catch(() => parseEffectiveSettings(s));
     setSettings(s);
     setFlow(eff);
+    setScript(await loadScript());
+    if (booting.current) {
+      // Only the first load decides between launcher and auto-start; later refreshes keep the current mode.
+      booting.current = false;
+      const launch = resolveLaunch({ autoStartLastMode: s.autoStartLastMode, lastMode: await loadLastMode(), boot: true });
+      setShell(launch.screen === "mode" ? launch.mode : "launcher");
+    }
     const [layouts, cameras] = await Promise.all([listLayouts().catch(() => []), listCameras().catch(() => [])]);
     setSlots(layouts.find((l) => l.id === eff.layoutId)?.photo_count ?? 3);
     setFirstCamera(cameras[0]?.id);
@@ -72,13 +92,16 @@ export default function BoothApp() {
     void refresh();
   }, [refresh]);
 
-  if (!settings || !flow) return <div className="booth" />;
+  if (!settings || !flow || !shell) return <div className="booth" />;
   return (
     <Booth
       settings={settings}
       flow={flow}
       slots={slots}
       deviceId={flow.cameraDeviceId ?? firstCamera}
+      shell={shell}
+      setShell={setShell}
+      script={script}
       view={view}
       setView={setView}
       statsEventId={statsEventId}
@@ -94,6 +117,9 @@ export default function BoothApp() {
 }
 
 interface BoothProps {
+  shell: Shell;
+  setShell: (s: Shell) => void;
+  script: MirrorScript;
   settings: BoothSettings;
   flow: EffectiveSettings;
   slots: number;
@@ -107,7 +133,7 @@ interface BoothProps {
   onRefresh: () => void;
 }
 
-function Booth({ settings, flow, slots, deviceId, view, setView, statsEventId, setStatsEventId, pendingUploads, onSaved, onRefresh }: BoothProps) {
+function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view, setView, statsEventId, setStatsEventId, pendingUploads, onSaved, onRefresh }: BoothProps) {
   const [gate, setGate] = useState<LimitCode | null>(null);
   const { state, send } = useBooth(flow, slots, deviceId, setGate);
   const qr = useShareQr(state.phase, state.compositionId);
@@ -126,7 +152,7 @@ function Booth({ settings, flow, slots, deviceId, view, setView, statsEventId, s
 
   // Event limits can close the booth between guests: re-check whenever it returns to idle.
   useEffect(() => {
-    if (view !== "booth" || state.phase !== "idle") return;
+    if (view !== "booth" || shell === "launcher" || state.phase !== "idle") return;
     let alive = true;
     void getStartGate().then(
       (g) => alive && setGate(g.allowed ? null : g.reason),
@@ -135,7 +161,7 @@ function Booth({ settings, flow, slots, deviceId, view, setView, statsEventId, s
     return () => {
       alive = false;
     };
-  }, [view, state.phase, flow]);
+  }, [view, shell, state.phase, flow]);
 
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
@@ -171,6 +197,13 @@ function Booth({ settings, flow, slots, deviceId, view, setView, statsEventId, s
           setView("stats");
         }}
         onOpenUploads={() => setView("uploads")}
+        onOpenDiagnostics={() => setView("diagnostics")}
+        onSwitchMode={() => {
+          send({ type: "reset" });
+          setShell("launcher");
+          setView("booth");
+          onRefresh();
+        }}
         pendingUploads={pendingUploads}
         onClose={() => {
           send({ type: "reset" });
@@ -196,11 +229,40 @@ function Booth({ settings, flow, slots, deviceId, view, setView, statsEventId, s
   if (view === "uploads") {
     return <UploadsScreen t={tOperator} onClose={() => setView("settings")} />;
   }
+  if (view === "diagnostics") {
+    return <TriggerDiagnostics t={tOperator} settings={settings} deviceId={deviceId} onClose={() => setView("settings")} />;
+  }
   if (view === "stats") {
     return <StatsScreen t={tOperator} initialEventId={statsEventId} onClose={() => setView("settings")} />;
   }
 
   const blocked = gate ? t(limitMessageKey(gate)) : null;
+  const pin = view === "pin" && <PinDialog t={t} onCancel={() => setView("booth")} onSuccess={() => setView("settings")} />;
+  if (shell === "launcher") {
+    return (
+      <div className="booth">
+        <Launcher
+          t={t}
+          recommended={defaultMode(flow.mode)}
+          eventName={flow.eventName}
+          onStart={(mode) => {
+            void rememberMode(mode).catch(() => undefined);
+            setShell(mode);
+          }}
+          onOperator={openOperator}
+        />
+        {pin}
+      </div>
+    );
+  }
+  if (shell === "mirror") {
+    return (
+      <div className="booth">
+        <MirrorGuest flow={flow} script={script} slots={slots} deviceId={deviceId} active={view === "booth"} blocked={blocked} onLimit={setGate} />
+        {pin}
+      </div>
+    );
+  }
   const props = { state, settings: flow, t, send, blocked, qr };
   const showPreview = SHOWS_PREVIEW.has(state.phase);
   const accent = flow.branding.accentColor;
@@ -224,7 +286,7 @@ function Booth({ settings, flow, slots, deviceId, view, setView, statsEventId, s
       {(state.phase === "composing" || state.phase === "printing") && <ProgressScreen {...props} />}
       {state.phase === "thanks" && <ThanksScreen {...props} />}
       {state.phase === "error" && <ErrorScreen {...props} />}
-      {view === "pin" && <PinDialog t={t} onCancel={() => setView("booth")} onSuccess={() => setView("settings")} />}
+      {pin}
     </div>
   );
 }

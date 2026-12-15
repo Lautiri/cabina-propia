@@ -5,6 +5,8 @@ import { MAX_TEXT_CHARS, validateSettings, type BoothSettings, type Language } f
 import { listCameras, type CameraDevice } from "../lib/camera";
 import { listLayouts, type LayoutInfo } from "../lib/compositor";
 import { listPrinters, type PrinterInfo } from "../lib/printing";
+import { validateMirror, type AppMode } from "../lib/mirror/settings";
+import MirrorSettingsSection from "./MirrorSettings";
 
 interface Props {
   initial: BoothSettings;
@@ -12,6 +14,9 @@ interface Props {
   onOpenEvents: () => void;
   onOpenStats: () => void;
   onOpenUploads: () => void;
+  onOpenDiagnostics: () => void;
+  /** Back to the launcher without restarting the app. */
+  onSwitchMode: () => void;
   /** Uploads waiting for Drive (badge). */
   pendingUploads: number;
   onClose: () => void;
@@ -35,12 +40,13 @@ function Field({ label, error, children }: { label: string; error?: string; chil
 
 const msg = (e: unknown) => String(e instanceof Error ? e.message : e);
 
-export default function SettingsScreen({ initial, onSaved, onOpenEvents, onOpenStats, onOpenUploads, pendingUploads, onClose }: Props) {
+export default function SettingsScreen({ initial, onSaved, onOpenEvents, onOpenStats, onOpenUploads, onOpenDiagnostics, onSwitchMode, pendingUploads, onClose }: Props) {
   const [draft, setDraft] = useState<BoothSettings>(initial);
   const [cameras, setCameras] = useState<CameraDevice[]>([]);
   const [layouts, setLayouts] = useState<LayoutInfo[]>([]);
   const [printers, setPrinters] = useState<PrinterInfo[]>([]);
   const [errors, setErrors] = useState<Partial<Record<keyof BoothSettings, string>>>({});
+  const [mirrorErrors, setMirrorErrors] = useState<Record<string, string>>({});
   const [status, setStatus] = useState<string | null>(null);
   const [defaultPin, setDefaultPin] = useState(false);
   const [curPin, setCurPin] = useState("");
@@ -66,6 +72,7 @@ export default function SettingsScreen({ initial, onSaved, onOpenEvents, onOpenS
   async function save() {
     setStatus(null);
     const v = validateSettings(draft);
+    setMirrorErrors(Object.fromEntries(validateMirror(draft.mirror).map((i) => [i.field, i.message])));
     if (!v.ok) {
       setErrors(Object.fromEntries(v.issues.map((i) => [i.field, i.message])));
       setStatus(t("settingsInvalid"));
@@ -127,11 +134,28 @@ export default function SettingsScreen({ initial, onSaved, onOpenEvents, onOpenS
             {t("uploadsTitle")}
             {pendingUploads > 0 && <span className="badge badge-count">{pendingUploads}</span>}
           </button>
+          <button type="button" className="btn btn-secondary" onClick={onSwitchMode}>
+            {t("switchMode")}
+          </button>
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             {t("settingsClose")}
           </button>
         </div>
       </header>
+
+      <section>
+        <h2>{t("modeLabel")}</h2>
+        <Field label={t("modeLabel")} error={err("mode")}>
+          <select value={draft.mode} onChange={(e) => set("mode", e.target.value as AppMode)}>
+            <option value="booth">{t("modeBooth")}</option>
+            <option value="mirror">{t("modeMirror")}</option>
+          </select>
+        </Field>
+        <label className="check">
+          <input type="checkbox" checked={draft.autoStartLastMode} onChange={(e) => set("autoStartLastMode", e.target.checked)} />
+          {t("autoStartLastMode")}
+        </label>
+      </section>
 
       <section>
         <h2>{t("sectionCamera")}</h2>
@@ -228,6 +252,14 @@ export default function SettingsScreen({ initial, onSaved, onOpenEvents, onOpenS
           <input type="text" maxLength={MAX_TEXT_CHARS} value={draft.thanksText} onChange={(e) => set("thanksText", e.target.value)} />
         </Field>
       </section>
+
+      <MirrorSettingsSection
+        t={t}
+        value={draft.mirror}
+        onChange={(m) => set("mirror", m)}
+        errors={mirrorErrors}
+        onOpenDiagnostics={onOpenDiagnostics}
+      />
 
       <section>
         <h2>{t("sectionSecurity")}</h2>
