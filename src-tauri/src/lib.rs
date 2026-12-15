@@ -3,6 +3,7 @@ pub mod capture;
 pub mod commands;
 pub mod compositor;
 pub mod db;
+pub mod design_api;
 pub mod events;
 pub mod printing;
 pub mod state;
@@ -41,6 +42,8 @@ pub fn run() {
                 data_dir.join("captures"),
                 data_dir.join("compositions"),
                 data_dir.join("layouts"),
+                data_dir.join("design_cache"),
+                design_api::secret::default_secret_store(),
             ));
             Ok(())
         })
@@ -85,6 +88,18 @@ pub fn run() {
             commands::events::get_event_stats,
             commands::events::get_global_stats,
             commands::events::export_event_csv,
+            commands::design::get_api_config,
+            commands::design::set_api_config,
+            commands::design::test_api_connection,
+            commands::design::list_remote_designs,
+            commands::design::get_design_thumb,
+            commands::design::cache_design,
+            commands::design::get_cached_design,
+            commands::design::assign_event_design,
+            commands::design::prefetch_event_design,
+            commands::design::generate_design,
+            commands::design::cancel_generation,
+            commands::design::pre_event_check,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -29,6 +29,10 @@ fast_image_resize = "6.2.0"
 ab_glyph = "0.2.33"
 sha2 = "0.11"
 getrandom = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tokio = { version = "1", features = ["rt", "time", "sync", "macros"] }
+async-trait = "0.1"
+base64 = "0.22"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
@@ -41,7 +45,7 @@ strip = true
 
 [target."cfg(windows)".dependencies]
 nokhwa = { version = "0.10.11", default-features = false, features = ["input-msmf"] }
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_Storage_Xps", "Win32_Security"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_Storage_Xps", "Win32_Security", "Win32_Security_Credentials", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"
@@ -63,4 +67,5 @@ opt-level = 3
 
 [profile.dev]
 # Keeps target/ small: full debuginfo filled the disk on the dev machine.
-debug = "line-tables-only"
+debug = 0
+incremental = false

@@ -131,6 +131,23 @@ CREATE TABLE event_summaries (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+"#,
+// Offline-first design cache: one row per (remote design, kind). Files are content-addressed;
+// `version` is the platform's design version (its only change validator).
+r#"
+CREATE TABLE design_cache (
+    remote_id    TEXT NOT NULL,
+    kind         TEXT NOT NULL CHECK (kind IN ('overlay', 'thumb')),
+    version      INTEGER NOT NULL,
+    path         TEXT NOT NULL,
+    hash         TEXT NOT NULL,
+    size         INTEGER NOT NULL,
+    meta         TEXT,
+    last_used_at INTEGER NOT NULL,
+    created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (remote_id, kind)
+);
+CREATE INDEX idx_design_cache_lru ON design_cache(last_used_at);
 "#];
 
 pub fn schema_version(conn: &Connection) -> Result<u32, DbError> {

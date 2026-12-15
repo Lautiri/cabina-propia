@@ -182,6 +182,28 @@ impl EventService {
         get_event(&conn, id)
     }
 
+    /// Assigns (or clears) the event's platform design and its cached overlay path. Closed events are history.
+    pub fn set_design(&self, id: i64, remote_id: Option<&str>, overlay_path: Option<&str>) -> Result<Event, EventError> {
+        let conn = self.db.conn();
+        let current = get_event(&conn, id)?;
+        if current.status == EventStatus::Closed {
+            return Err(EventError::InvalidStatus { id, status: "closed", action: "change its design" });
+        }
+        conn.execute(
+            "UPDATE events SET design_remote_id=?2, design_overlay_path=?3, updated_at=datetime('now') WHERE id=?1",
+            params![id, remote_id, overlay_path],
+        )?;
+        get_event(&conn, id)
+    }
+
+    /// Remote ids of designs that draft/active events still need (never evicted from the cache).
+    pub fn protected_design_ids(&self) -> Result<Vec<String>, EventError> {
+        let conn = self.db.conn();
+        let mut st = conn.prepare("SELECT design_remote_id FROM events WHERE status IN ('draft','active') AND design_remote_id IS NOT NULL")?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     pub fn get(&self, id: i64) -> Result<Event, EventError> {
         get_event(&self.db.conn(), id)
     }
@@ -448,6 +470,33 @@ mod tests {
 
     fn print_job(db: &Db, event: i64, state: &str, copies: u32) {
         db.conn().execute("INSERT INTO print_jobs (event_id, printer, state, copies) VALUES (?1, 'P', ?2, ?3)", params![event, state, copies]).unwrap();
+    }
+
+    #[test]
+    fn set_design_assigns_clears_and_protects_open_events_only() {
+        let f = fx();
+        let a = f.svc.create(&input("A")).unwrap();
+        let b = f.svc.create(&input("B")).unwrap();
+        let ev = f.svc.set_design(a.id, Some("d1"), Some("C:/c/x.png")).unwrap();
+        assert_eq!((ev.design_remote_id.as_deref(), ev.design_overlay_path.as_deref()), (Some("d1"), Some("C:/c/x.png")));
+        f.svc.set_design(b.id, Some("d2"), None).unwrap();
+        let mut p = f.svc.protected_design_ids().unwrap();
+        p.sort();
+        assert_eq!(p, ["d1", "d2"]);
+        f.svc.activate(a.id).unwrap();
+        f.svc.close(a.id, 0).unwrap();
+        assert_eq!(f.svc.protected_design_ids().unwrap(), ["d2"]);
+        assert!(f.svc.set_design(a.id, None, None).is_err(), "closed events are history");
+        assert_eq!(f.svc.set_design(b.id, None, None).unwrap().design_remote_id, None);
+    }
+
+    #[test]
+    fn update_keeps_the_assigned_design() {
+        let f = fx();
+        let a = f.svc.create(&input("A")).unwrap();
+        f.svc.set_design(a.id, Some("d1"), Some("p")).unwrap();
+        let ev = f.svc.update(a.id, &input("A2")).unwrap();
+        assert_eq!(ev.design_remote_id.as_deref(), Some("d1"));
     }
 
     #[test]

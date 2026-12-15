@@ -6,6 +6,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
 use super::CommandError;
+use crate::design_api::CancelToken;
 use crate::events::model::{EffectiveSettings, Event, EventInput};
 use crate::events::service::{EventError, FinishSession, SessionRecord};
 use crate::events::stats::Stats;
@@ -32,10 +33,21 @@ pub fn update_event(state: State<'_, AppState>, id: i64, input: EventInput) -> R
     Ok(state.events.update(id, &input)?)
 }
 
+/// Activates the event, then prefetches its design so it runs offline. A slow or failing prefetch never blocks activation.
 #[tauri::command]
-pub fn activate_event(state: State<'_, AppState>, id: i64) -> Result<Event, CommandError> {
-    Ok(state.events.activate(id)?)
+pub async fn activate_event(state: State<'_, AppState>, id: i64) -> Result<Event, CommandError> {
+    state.events.activate(id)?;
+    let cancel = CancelToken::new();
+    let prefetch = state.design.prefetch_for_event(id, &cancel);
+    match tokio::time::timeout(PREFETCH_BUDGET, prefetch).await {
+        Ok(Ok(outcome)) => eprintln!("design prefetch for event {id}: {outcome:?}"),
+        Ok(Err(e)) => eprintln!("design prefetch for event {id} failed: {e}"),
+        Err(_) => eprintln!("design prefetch for event {id} timed out"),
+    }
+    Ok(state.events.get(id)?)
 }
+
+const PREFETCH_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// `tz_offset_minutes` (minutes east of UTC) shifts the hour buckets of the stored summary.
 #[tauri::command]

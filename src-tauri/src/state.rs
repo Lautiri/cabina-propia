@@ -6,6 +6,10 @@ use std::sync::Arc;
 use crate::capture::service::{CameraFactory, CaptureService};
 use crate::compositor::service::CompositionService;
 use crate::db::Db;
+use crate::design_api::cache::DesignCache;
+use crate::design_api::http::HttpOptions;
+use crate::design_api::secret::SecretStore;
+use crate::design_api::service::{DesignService, HttpProvider};
 use crate::events::service::EventService;
 use crate::printing::queue::{PrintQueue, PrintWorker, QueueConfig, SystemClock};
 use crate::printing::PrinterBackend;
@@ -20,6 +24,8 @@ pub struct AppState {
     pub layouts_dir: Option<PathBuf>,
     pub printing: Arc<PrintQueue>,
     pub events: Arc<EventService>,
+    pub design: Arc<DesignService>,
+    pub secrets: Arc<dyn SecretStore>,
     printing_backend: Arc<dyn PrinterBackend>,
     _print_worker: PrintWorker,
 }
@@ -32,6 +38,8 @@ impl AppState {
         captures_dir: PathBuf,
         compositions_dir: PathBuf,
         layouts_dir: PathBuf,
+        design_cache_dir: PathBuf,
+        secrets: Arc<dyn SecretStore>,
     ) -> Self {
         let capture = Arc::new(CaptureService::new(factory, db.clone(), captures_dir));
         let compositions = Arc::new(CompositionService::new(db.clone(), compositions_dir, Some(layouts_dir.clone())));
@@ -48,8 +56,12 @@ impl AppState {
         if let Err(e) = events.abandon_open_sessions() {
             eprintln!("session recovery failed: {e}");
         }
+        let cache = DesignCache::new(db.clone(), design_cache_dir, Arc::new(SystemClock));
+        cache.cleanup_partials();
+        let provider = Arc::new(HttpProvider::new(db.clone(), secrets.clone(), HttpOptions::default()));
+        let design = Arc::new(DesignService::new(db.clone(), cache, provider, events.clone(), Arc::new(SystemClock)));
         let _print_worker = PrintWorker::spawn(printing.clone());
-        Self { db, capture, compositions, layouts_dir: Some(layouts_dir), printing, events, printing_backend: printer_backend, _print_worker }
+        Self { db, capture, compositions, layouts_dir: Some(layouts_dir), printing, events, design, secrets, printing_backend: printer_backend, _print_worker }
     }
 }
 

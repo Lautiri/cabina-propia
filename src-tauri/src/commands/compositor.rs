@@ -38,6 +38,10 @@ pub async fn compose_strip(
     mut request: ComposeRequest,
 ) -> Result<CompositionRecord, CommandError> {
     request.event_id = state.events.resolve_event_id(request.event_id);
+    // The active event's cached design is the default overlay; works fully offline.
+    if request.overlay_path.is_none() && request.event_id == state.events.active_id() {
+        request.overlay_path = state.design.active_overlay_path();
+    }
     let svc = state.compositions.clone();
     tauri::async_runtime::spawn_blocking(move || svc.compose_strip(&request))
         .await
