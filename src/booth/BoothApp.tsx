@@ -8,6 +8,7 @@ import {
   type EffectiveSettings,
   type LimitCode,
 } from "../lib/booth/events";
+import { reportFleetState } from "../lib/fleet";
 import { makeT } from "../lib/booth/i18n";
 import { isOperatorShortcut, isTopLeftCorner, registerCornerTap } from "../lib/booth/operator";
 import { DEFAULT_SETTINGS, type BoothSettings } from "../lib/booth/settings";
@@ -156,6 +157,11 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
     setPinTarget(target);
     setView("pin");
   }, [send, setView]);
+
+  // Manual mode is invisible to the backend: tell the fleet agent while the operator console is open.
+  useEffect(() => {
+    reportFleetState({ mode: view === "manual" ? "manual" : null });
+  }, [view]);
 
   // Event limits can close the booth between guests: re-check whenever it returns to idle.
   useEffect(() => {

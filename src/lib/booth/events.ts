@@ -260,12 +260,13 @@ export function validateEventForm(f: EventForm): FormErrors {
 
 // ---- limit codes -----------------------------------------------------------------------
 
-export type LimitCode = "event_print_limit" | "event_session_limit" | "event_hard_stop";
+export type LimitCode = "event_print_limit" | "event_session_limit" | "event_hard_stop" | "fleet_locked";
 
 const LIMIT_KEYS: Record<LimitCode, TKey> = {
   event_print_limit: "limitPrints",
   event_session_limit: "limitSessions",
   event_hard_stop: "limitHardStop",
+  fleet_locked: "limitFleetLocked",
 };
 
 /** Finds a stable limit code in whatever a failed Tauri command rejected with. */

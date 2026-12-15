@@ -84,6 +84,7 @@ const es = {
   limitPrints: "Se alcanzó el límite de impresiones del evento",
   limitSessions: "Se alcanzó el límite de sesiones del evento",
   limitHardStop: "El evento ya terminó",
+  limitFleetLocked: "La cabina está en pausa. Consultá al personal.",
   // Form validation
   errRequired: "Es obligatorio",
   errRange: "Debe ser un entero entre {min} y {max}",
@@ -564,6 +565,7 @@ const en: Record<TKey, string> = {
   limitPrints: "The event print limit was reached",
   limitSessions: "The event session limit was reached",
   limitHardStop: "The event is over",
+  limitFleetLocked: "This booth is paused. Please ask the staff.",
   errRequired: "Required",
   errRange: "Must be an integer between {min} and {max}",
   errTooLong: "At most {max} characters",
