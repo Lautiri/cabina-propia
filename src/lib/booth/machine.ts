@@ -1,0 +1,270 @@
+/**
+ * Guest flow as a pure reducer: `reduce(state, event) -> [state, effects]`.
+ * No timers, no IO, no React. A thin controller (see controller.ts) executes the
+ * effects and feeds results back as events, so every rule here is unit-testable.
+ */
+
+export interface MachineConfig {
+  countdownSeconds: number;
+  /** Photos taken per session; never fewer than `slots`. */
+  shots: number;
+  /** Photos the chosen layout needs. */
+  slots: number;
+  delayBetweenShotsMs: number;
+  maxRetakes: number;
+  inactivityMs: number;
+  thanksMs: number;
+  copies: number;
+}
+
+export interface MachineConfigInput {
+  countdownSeconds: number;
+  shotsPerSession: number;
+  delayBetweenShotsMs: number;
+  maxRetakes: number;
+  inactivityTimeoutSeconds: number;
+  copies: number;
+}
+
+export const THANKS_MS = 8_000;
+
+export function buildMachineConfig(s: MachineConfigInput, slots: number): MachineConfig {
+  return {
+    countdownSeconds: s.countdownSeconds,
+    shots: Math.max(s.shotsPerSession, slots),
+    slots,
+    delayBetweenShotsMs: s.delayBetweenShotsMs,
+    maxRetakes: s.maxRetakes,
+    inactivityMs: s.inactivityTimeoutSeconds * 1000,
+    thanksMs: THANKS_MS,
+    copies: s.copies,
+  };
+}
+
+export type Phase =
+  | "idle"
+  | "countdown"
+  | "capturing"
+  | "reviewing"
+  | "selecting"
+  | "composing"
+  | "printing"
+  | "thanks"
+  | "error";
+
+export type ErrorKind = "camera" | "compose";
+export type PrintWarning = "paperOut" | "other";
+
+export interface BoothState {
+  phase: Phase;
+  config: MachineConfig;
+  /** Bumped on start and reset; async results from older sessions are dropped. */
+  session: number;
+  cameraOk: boolean;
+  shotIndex: number;
+  countdownLeft: number;
+  captureIds: number[];
+  selected: number[];
+  retakesUsed: number;
+  compositionId: number | null;
+  error: ErrorKind | null;
+  printWarning: PrintWarning | null;
+  lastActivityAt: number;
+  phaseSince: number;
+}
+
+export type BoothEvent = { now: number } & (
+  | { type: "start" }
+  | { type: "countdownTick" }
+  | { type: "tick" }
+  | { type: "touch" }
+  | { type: "reset" }
+  | { type: "retake" }
+  | { type: "accept" }
+  | { type: "toggle"; captureId: number }
+  | { type: "confirmSelection" }
+  | { type: "retry" }
+  | { type: "cameraStatus"; ok: boolean }
+  | { type: "configChanged"; config: MachineConfig }
+  | { type: "captureDone"; session: number; captureId: number }
+  | { type: "captureFailed"; session: number }
+  | { type: "composeDone"; session: number; compositionId: number }
+  | { type: "composeFailed"; session: number }
+  | { type: "printResult"; session: number; ok: true }
+  | { type: "printResult"; session: number; ok: false; reason: PrintWarning }
+);
+
+export type Effect =
+  /** After `leadMs`, send `countdownTick` once a second until the phase changes. */
+  | { type: "startCountdown"; leadMs: number }
+  | { type: "capture"; shot: number; session: number }
+  | { type: "compose"; captureIds: number[]; session: number }
+  | { type: "print"; compositionId: number; copies: number; session: number }
+  | { type: "cancelTimers" };
+
+const NONE: Effect[] = [];
+
+export function initialState(config: MachineConfig, now = 0): BoothState {
+  return {
+    phase: "idle",
+    config,
+    session: 0,
+    cameraOk: true,
+    shotIndex: 0,
+    countdownLeft: 0,
+    captureIds: [],
+    selected: [],
+    retakesUsed: 0,
+    compositionId: null,
+    error: null,
+    printWarning: null,
+    lastActivityAt: now,
+    phaseSince: now,
+  };
+}
+
+type Result = [BoothState, Effect[]];
+
+const stay = (s: BoothState): Result => [s, NONE];
+
+function toIdle(s: BoothState, now: number): Result {
+  return [
+    { ...initialState(s.config, now), session: s.session + 1, cameraOk: s.cameraOk },
+    [{ type: "cancelTimers" }],
+  ];
+}
+
+function enterCountdown(s: BoothState, now: number, leadMs: number, patch: Partial<BoothState> = {}): Result {
+  return [
+    {
+      ...s,
+      ...patch,
+      phase: "countdown",
+      countdownLeft: s.config.countdownSeconds,
+      lastActivityAt: now,
+      phaseSince: now,
+    },
+    [{ type: "startCountdown", leadMs }],
+  ];
+}
+
+function enterError(s: BoothState, kind: ErrorKind, now: number): Result {
+  return [{ ...s, phase: "error", error: kind, lastActivityAt: now, phaseSince: now }, [{ type: "cancelTimers" }]];
+}
+
+function startCompose(s: BoothState, ids: number[], now: number): Result {
+  return [
+    { ...s, phase: "composing", selected: ids, lastActivityAt: now, phaseSince: now },
+    [{ type: "compose", captureIds: ids, session: s.session }],
+  ];
+}
+
+const INTERACTIVE: Phase[] = ["reviewing", "selecting", "error"];
+
+export function reduce(s: BoothState, e: BoothEvent): Result {
+  switch (e.type) {
+    case "reset":
+      return toIdle(s, e.now);
+
+    case "configChanged":
+      return s.phase === "idle" ? stay({ ...s, config: e.config }) : stay(s);
+
+    case "cameraStatus": {
+      if (e.ok === s.cameraOk) return stay(s);
+      const next = { ...s, cameraOk: e.ok };
+      if (!e.ok && (s.phase === "countdown" || s.phase === "capturing")) return enterError(next, "camera", e.now);
+      return stay(next);
+    }
+
+    case "touch":
+      return s.phase === "idle" ? stay(s) : stay({ ...s, lastActivityAt: e.now });
+
+    case "tick": {
+      if (s.phase === "thanks" && e.now - s.phaseSince >= s.config.thanksMs) return toIdle(s, e.now);
+      if (INTERACTIVE.includes(s.phase) && e.now - s.lastActivityAt >= s.config.inactivityMs) return toIdle(s, e.now);
+      return stay(s);
+    }
+
+    case "start":
+      if (s.phase !== "idle" || !s.cameraOk) return stay(s);
+      return enterCountdown(s, e.now, 0, {
+        session: s.session + 1,
+        shotIndex: 0,
+        captureIds: [],
+        selected: [],
+        retakesUsed: 0,
+        compositionId: null,
+        error: null,
+        printWarning: null,
+      });
+
+    case "countdownTick": {
+      if (s.phase !== "countdown") return stay(s);
+      if (s.countdownLeft > 1) return stay({ ...s, countdownLeft: s.countdownLeft - 1 });
+      return [
+        { ...s, phase: "capturing", countdownLeft: 0, phaseSince: e.now },
+        [{ type: "capture", shot: s.shotIndex, session: s.session }],
+      ];
+    }
+
+    case "captureDone": {
+      if (s.phase !== "capturing" || e.session !== s.session) return stay(s);
+      const captureIds = [...s.captureIds, e.captureId];
+      if (captureIds.length < s.config.shots) {
+        return enterCountdown({ ...s, captureIds }, e.now, s.config.delayBetweenShotsMs, { shotIndex: s.shotIndex + 1 });
+      }
+      return stay({ ...s, captureIds, phase: "reviewing", lastActivityAt: e.now, phaseSince: e.now });
+    }
+
+    case "captureFailed":
+      if (s.phase !== "capturing" || e.session !== s.session) return stay(s);
+      return enterError(s, "camera", e.now);
+
+    case "retry": {
+      if (s.phase !== "error") return stay(s);
+      if (s.error === "compose") return startCompose({ ...s, error: null }, s.selected, e.now);
+      return enterCountdown(s, e.now, 0, { error: null });
+    }
+
+    case "retake":
+      if (s.phase !== "reviewing" || s.retakesUsed >= s.config.maxRetakes) return stay(s);
+      return enterCountdown(s, e.now, 0, { captureIds: [], selected: [], shotIndex: 0, retakesUsed: s.retakesUsed + 1 });
+
+    case "accept": {
+      if (s.phase !== "reviewing") return stay(s);
+      if (s.captureIds.length > s.config.slots) {
+        return stay({ ...s, phase: "selecting", selected: [], lastActivityAt: e.now, phaseSince: e.now });
+      }
+      return startCompose(s, s.captureIds, e.now);
+    }
+
+    case "toggle": {
+      if (s.phase !== "selecting" || !s.captureIds.includes(e.captureId)) return stay(s);
+      if (s.selected.includes(e.captureId)) {
+        return stay({ ...s, selected: s.selected.filter((id) => id !== e.captureId), lastActivityAt: e.now });
+      }
+      if (s.selected.length >= s.config.slots) return stay(s);
+      return stay({ ...s, selected: [...s.selected, e.captureId], lastActivityAt: e.now });
+    }
+
+    case "confirmSelection":
+      if (s.phase !== "selecting" || s.selected.length !== s.config.slots) return stay(s);
+      return startCompose(s, s.selected, e.now);
+
+    case "composeDone":
+      if (s.phase !== "composing" || e.session !== s.session) return stay(s);
+      return [
+        { ...s, phase: "printing", compositionId: e.compositionId, phaseSince: e.now },
+        [{ type: "print", compositionId: e.compositionId, copies: s.config.copies, session: s.session }],
+      ];
+
+    case "composeFailed":
+      if (s.phase !== "composing" || e.session !== s.session) return stay(s);
+      return enterError(s, "compose", e.now);
+
+    case "printResult":
+      if (s.phase !== "printing" || e.session !== s.session) return stay(s);
+      // The composition is already saved: a print problem never blocks the guest's farewell.
+      return stay({ ...s, phase: "thanks", printWarning: e.ok ? null : e.reason, phaseSince: e.now });
+  }
+}
