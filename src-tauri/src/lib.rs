@@ -2,6 +2,7 @@ pub mod capture;
 pub mod commands;
 pub mod compositor;
 pub mod db;
+pub mod printing;
 pub mod state;
 
 use tauri::Manager;
