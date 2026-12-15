@@ -131,7 +131,7 @@ impl CaptureService {
     /// The UI calls this after rendering a preview frame.
     pub fn ack_frame(&self) {
         if let Some(h) = self.preview.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
-            let _ = h.in_flight.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| Some(n.saturating_sub(1)));
+            let _ = h.in_flight.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| Some(n.saturating_sub(1)));
         }
     }
 
