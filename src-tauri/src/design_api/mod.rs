@@ -138,6 +138,9 @@ pub enum ApiError {
     /// 429 after the allowed waits. `retry_after` is what the server asked for.
     #[error("rate limited, retry in {retry_after:?}: {message}")]
     RateLimited { retry_after: Duration, message: String },
+    /// 403: the key is valid but not allowed (e.g. a fleet machine id bound to another key).
+    #[error("forbidden: {0}")]
+    Forbidden(String),
     #[error("not found: {0}")]
     NotFound(String),
     #[error("bad request: {0}")]
@@ -166,6 +169,7 @@ impl ApiError {
             ApiError::NotConfigured => "not_configured",
             ApiError::Unauthorized(_) => "unauthorized",
             ApiError::RateLimited { .. } => "rate_limited",
+            ApiError::Forbidden(_) => "forbidden",
             ApiError::NotFound(_) => "not_found",
             ApiError::BadRequest(_) => "bad_request",
             ApiError::Server { .. } => "server",

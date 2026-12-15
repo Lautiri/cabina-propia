@@ -66,6 +66,11 @@ impl HttpDesignApi {
         Ok(Self { client, base_url: base_url.trim_end_matches('/').to_string(), key, opts })
     }
 
+    /// POSTs a JSON body (idempotent endpoints only: 5xx and network failures are retried) and returns the raw response body.
+    pub(crate) async fn post_json(&self, path: &str, body: String, cancel: &CancelToken) -> Result<Vec<u8>, ApiError> {
+        Ok(self.send(Method::POST, path, Some(body), self.opts.request_timeout, true, cancel).await?.body)
+    }
+
     fn url(&self, path: &str) -> String {
         format!("{}{}", self.base_url, path)
     }
@@ -155,6 +160,7 @@ impl HttpDesignApi {
                         }
                         self.sleep(wait, cancel).await?;
                     }
+                    StatusCode::FORBIDDEN => return Err(ApiError::Forbidden(self.message(&bytes))),
                     StatusCode::NOT_FOUND => return Err(ApiError::NotFound(self.message(&bytes))),
                     s if s.is_server_error() => {
                         if idempotent && more {

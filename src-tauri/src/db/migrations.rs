@@ -254,6 +254,32 @@ CREATE TABLE operator_actions (
     params     TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX idx_operator_actions_event ON operator_actions(event_id, id);
+"#,
+// Fleet sync agent: persistent outbox (the key is the idempotency key the server dedupes on) and one monotonic
+// watermark per producer kind, so only what changed since the last scan is queued.
+r#"
+CREATE TABLE sync_outbox (
+    id              INTEGER PRIMARY KEY,
+    key             TEXT NOT NULL UNIQUE,
+    kind            TEXT NOT NULL CHECK (kind IN ('event_upsert', 'event_summary', 'session_counts')),
+    payload         TEXT NOT NULL,
+    occurred_at     TEXT NOT NULL,
+    state           TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'sent', 'rejected')),
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at INTEGER,
+    reject_code     TEXT,
+    created_at      INTEGER NOT NULL,
+    sent_at         INTEGER
+);
+CREATE INDEX idx_sync_outbox_due ON sync_outbox(state, next_attempt_at, id);
+CREATE INDEX idx_sync_outbox_sent ON sync_outbox(state, sent_at);
+
+CREATE TABLE sync_watermarks (
+    kind  TEXT PRIMARY KEY,
+    value INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX idx_sessions_ended ON sessions(ended_at);
 "#];
 
 pub fn schema_version(conn: &Connection) -> Result<u32, DbError> {
@@ -357,5 +383,17 @@ mod tests {
         for idx in ["idx_sessions_event_started", "idx_print_jobs_event_created", "idx_captures_event_created", "idx_compositions_event_created"] {
             assert_eq!(count(&conn, &format!("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='{idx}'")), 1, "{idx}");
         }
+    }
+    #[test]
+    fn fleet_outbox_tables_exist_with_unique_keys() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        run_migrations_to(&mut conn, 8).unwrap();
+        conn.execute("INSERT INTO events (name) VALUES ('old')", []).unwrap();
+        run_migrations(&mut conn).unwrap();
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM events"), 1, "old data survives");
+        conn.execute("INSERT INTO sync_outbox (key, kind, payload, occurred_at, created_at) VALUES ('k', 'event_upsert', '{}', 't', 1)", []).unwrap();
+        assert!(conn.execute("INSERT INTO sync_outbox (key, kind, payload, occurred_at, created_at) VALUES ('k', 'event_upsert', '{}', 't', 1)", []).is_err(), "key is unique");
+        assert!(conn.execute("INSERT INTO sync_outbox (key, kind, payload, occurred_at, created_at) VALUES ('j', 'bogus', '{}', 't', 1)", []).is_err(), "kind is constrained");
+        conn.prepare("SELECT kind, value FROM sync_watermarks").unwrap();
     }
 }

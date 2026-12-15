@@ -17,7 +17,7 @@ use crate::state::AppState;
 
 fn api_err(e: &ApiError) -> CommandError {
     CommandError(format!("[{}] {}", e.code(), match e {
-        ApiError::Unauthorized(m) | ApiError::NotFound(m) | ApiError::BadRequest(m) => m.clone(),
+        ApiError::Unauthorized(m) | ApiError::Forbidden(m) | ApiError::NotFound(m) | ApiError::BadRequest(m) => m.clone(),
         ApiError::RateLimited { message, .. } | ApiError::Server { message, .. } => message.clone(),
         other => other.to_string(),
     }))
