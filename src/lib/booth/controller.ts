@@ -1,0 +1,89 @@
+/**
+ * Thin imperative shell around the pure reducer: runs the effects it emits
+ * (timers and Tauri calls) and reports results back as events.
+ */
+import type { BoothEvent, Effect, PrintWarning } from "./machine";
+import type { PrinterStatus } from "../printing";
+
+export type PrintOutcome = { ok: true } | { ok: false; reason: PrintWarning };
+
+export interface ControllerDeps {
+  now(): number;
+  /** Takes one photo and resolves to its capture id. */
+  capture(): Promise<number>;
+  compose(captureIds: number[]): Promise<number>;
+  print(compositionId: number, copies: number): Promise<PrintOutcome>;
+}
+
+/** The job is queued either way; this only decides which message the guest sees. */
+export function printOutcomeFromStatus(status: PrinterStatus): PrintOutcome {
+  if (status === "paperOut") return { ok: false, reason: "paperOut" };
+  if (status === "offline" || status === "paperJam" || status === "doorOpen" || status === "error") {
+    return { ok: false, reason: "other" };
+  }
+  return { ok: true };
+}
+
+export function createEffectRunner(deps: ControllerDeps, send: (event: BoothEvent) => void) {
+  let lead: ReturnType<typeof setTimeout> | null = null;
+  let ticker: ReturnType<typeof setInterval> | null = null;
+  let disposed = false;
+
+  const emit = (event: BoothEvent) => {
+    if (!disposed) send(event);
+  };
+  const clearTimers = () => {
+    if (lead) clearTimeout(lead);
+    if (ticker) clearInterval(ticker);
+    lead = ticker = null;
+  };
+
+  function run(effects: Effect[]) {
+    for (const fx of effects) {
+      switch (fx.type) {
+        case "cancelTimers":
+          clearTimers();
+          break;
+        case "startCountdown":
+          clearTimers();
+          lead = setTimeout(() => {
+            lead = null;
+            ticker = setInterval(() => emit({ type: "countdownTick", now: deps.now() }), 1000);
+          }, fx.leadMs);
+          break;
+        case "capture":
+          clearTimers();
+          deps.capture().then(
+            (captureId) => emit({ type: "captureDone", session: fx.session, captureId, now: deps.now() }),
+            () => emit({ type: "captureFailed", session: fx.session, now: deps.now() }),
+          );
+          break;
+        case "compose":
+          deps.compose(fx.captureIds).then(
+            (compositionId) => emit({ type: "composeDone", session: fx.session, compositionId, now: deps.now() }),
+            () => emit({ type: "composeFailed", session: fx.session, now: deps.now() }),
+          );
+          break;
+        case "print":
+          deps.print(fx.compositionId, fx.copies).then(
+            (outcome) =>
+              emit(
+                outcome.ok
+                  ? { type: "printResult", session: fx.session, ok: true, now: deps.now() }
+                  : { type: "printResult", session: fx.session, ok: false, reason: outcome.reason, now: deps.now() },
+              ),
+            () => emit({ type: "printResult", session: fx.session, ok: false, reason: "other", now: deps.now() }),
+          );
+          break;
+      }
+    }
+  }
+
+  return {
+    run,
+    dispose() {
+      disposed = true;
+      clearTimers();
+    },
+  };
+}
