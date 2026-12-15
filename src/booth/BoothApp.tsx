@@ -1,13 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { loadSettings } from "../lib/booth/api";
+import {
+  getStartGate,
+  limitMessageKey,
+  loadEffectiveSettings,
+  parseEffectiveSettings,
+  type EffectiveSettings,
+  type LimitCode,
+} from "../lib/booth/events";
 import { makeT } from "../lib/booth/i18n";
 import { isOperatorShortcut, isTopLeftCorner, registerCornerTap } from "../lib/booth/operator";
 import { DEFAULT_SETTINGS, type BoothSettings } from "../lib/booth/settings";
 import { listCameras } from "../lib/camera";
 import { listLayouts } from "../lib/compositor";
+import EventsScreen from "./EventsScreen";
 import LivePreview from "./LivePreview";
 import PinDialog from "./PinDialog";
 import SettingsScreen from "./SettingsScreen";
+import StatsScreen from "./StatsScreen";
 import {
   CapturingScreen,
   CountdownScreen,
@@ -21,22 +31,28 @@ import {
 import { useBooth } from "./useBooth";
 import "./booth.css";
 
-type View = "booth" | "pin" | "settings";
+type View = "booth" | "pin" | "settings" | "events" | "stats";
 
 /** Phases where the guest should see the live camera behind the UI. */
 const SHOWS_PREVIEW = new Set(["idle", "countdown", "capturing"]);
 
 export default function BoothApp() {
+  /** Global settings: what the operator edits. */
   const [settings, setSettings] = useState<BoothSettings | null>(null);
+  /** Global settings overlaid with the active event: what the guest flow runs with. */
+  const [flow, setFlow] = useState<EffectiveSettings | null>(null);
   const [slots, setSlots] = useState(3);
   const [firstCamera, setFirstCamera] = useState<string | undefined>();
   const [view, setView] = useState<View>("booth");
+  const [statsEventId, setStatsEventId] = useState<number | null>(null);
 
   const refresh = useCallback(async () => {
     const s = await loadSettings().catch(() => DEFAULT_SETTINGS);
+    const eff = await loadEffectiveSettings().catch(() => parseEffectiveSettings(s));
     setSettings(s);
+    setFlow(eff);
     const [layouts, cameras] = await Promise.all([listLayouts().catch(() => []), listCameras().catch(() => [])]);
-    setSlots(layouts.find((l) => l.id === s.layoutId)?.photo_count ?? 3);
+    setSlots(layouts.find((l) => l.id === eff.layoutId)?.photo_count ?? 3);
     setFirstCamera(cameras[0]?.id);
   }, []);
 
@@ -44,40 +60,63 @@ export default function BoothApp() {
     void refresh();
   }, [refresh]);
 
-  if (!settings) return <div className="booth" />;
+  if (!settings || !flow) return <div className="booth" />;
   return (
     <Booth
       settings={settings}
+      flow={flow}
       slots={slots}
-      deviceId={settings.cameraDeviceId ?? firstCamera}
+      deviceId={flow.cameraDeviceId ?? firstCamera}
       view={view}
       setView={setView}
+      statsEventId={statsEventId}
+      setStatsEventId={setStatsEventId}
       onSaved={(s) => {
         setSettings(s);
         void refresh();
       }}
+      onRefresh={() => void refresh()}
     />
   );
 }
 
 interface BoothProps {
   settings: BoothSettings;
+  flow: EffectiveSettings;
   slots: number;
   deviceId: string | undefined;
   view: View;
   setView: (v: View) => void;
+  statsEventId: number | null;
+  setStatsEventId: (id: number | null) => void;
   onSaved: (s: BoothSettings) => void;
+  onRefresh: () => void;
 }
 
-function Booth({ settings, slots, deviceId, view, setView, onSaved }: BoothProps) {
-  const { state, send } = useBooth(settings, slots, deviceId);
-  const t = useMemo(() => makeT(settings.language), [settings.language]);
+function Booth({ settings, flow, slots, deviceId, view, setView, statsEventId, setStatsEventId, onSaved, onRefresh }: BoothProps) {
+  const [gate, setGate] = useState<LimitCode | null>(null);
+  const { state, send } = useBooth(flow, slots, deviceId, setGate);
+  const t = useMemo(() => makeT(flow.language), [flow.language]);
+  const tOperator = useMemo(() => makeT(settings.language), [settings.language]);
   const tapsRef = useRef<number[]>([]);
 
   const openOperator = useCallback(() => {
     send({ type: "reset" });
     setView("pin");
   }, [send, setView]);
+
+  // Event limits can close the booth between guests: re-check whenever it returns to idle.
+  useEffect(() => {
+    if (view !== "booth" || state.phase !== "idle") return;
+    let alive = true;
+    void getStartGate().then(
+      (g) => alive && setGate(g.allowed ? null : g.reason),
+      () => alive && setGate(null),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [view, state.phase, flow]);
 
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
@@ -107,24 +146,48 @@ function Booth({ settings, slots, deviceId, view, setView, onSaved }: BoothProps
       <SettingsScreen
         initial={settings}
         onSaved={onSaved}
+        onOpenEvents={() => setView("events")}
+        onOpenStats={() => {
+          setStatsEventId(null);
+          setView("stats");
+        }}
         onClose={() => {
           send({ type: "reset" });
           setView("booth");
+          onRefresh();
         }}
       />
     );
   }
+  if (view === "events") {
+    return (
+      <EventsScreen
+        t={tOperator}
+        onChanged={onRefresh}
+        onOpenStats={(id) => {
+          setStatsEventId(id);
+          setView("stats");
+        }}
+        onClose={() => setView("settings")}
+      />
+    );
+  }
+  if (view === "stats") {
+    return <StatsScreen t={tOperator} initialEventId={statsEventId} onClose={() => setView("settings")} />;
+  }
 
-  const props = { state, settings, t, send };
+  const blocked = gate ? t(limitMessageKey(gate)) : null;
+  const props = { state, settings: flow, t, send, blocked };
   const showPreview = SHOWS_PREVIEW.has(state.phase);
+  const accent = flow.branding.accentColor;
   return (
-    <div className={`booth phase-${state.phase}`}>
+    <div className={`booth phase-${state.phase}`} style={accent ? ({ "--accent": accent } as CSSProperties) : undefined}>
       <div className="preview-wrap" style={{ visibility: showPreview ? "visible" : "hidden" }}>
         <LivePreview
           deviceId={deviceId}
-          width={settings.cameraWidth}
-          height={settings.cameraHeight}
-          mirror={settings.mirrorPreview}
+          width={flow.cameraWidth}
+          height={flow.cameraHeight}
+          mirror={flow.mirrorPreview}
           active={view === "booth"}
           onStatus={onCameraStatus}
         />

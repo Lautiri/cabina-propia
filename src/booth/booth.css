@@ -421,3 +421,74 @@ body,
     animation: none;
   }
 }
+
+/* Operator: events and statistics (reuse .settings, .field, .btn). */
+.event-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.event-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 16px 20px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.event-row.status-active {
+  outline: 2px solid var(--accent);
+}
+.event-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.event-status {
+  font-size: 14px;
+  opacity: 0.8;
+}
+.settings .stat-grid {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  align-items: stretch;
+}
+.stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+}
+.stat-label,
+.stat-detail {
+  font-size: 14px;
+  opacity: 0.8;
+}
+.stat-value {
+  font-size: 32px;
+}
+.hourly-chart {
+  grid-column: 1 / -1;
+  width: 100%;
+  max-height: 240px;
+}
+.hourly-chart .bar {
+  fill: var(--accent);
+}
+.hourly-chart .bar-count {
+  font-size: 11px;
+  fill: #fff;
+}
+.hourly-chart .bar-hour {
+  font-size: 12px;
+  fill: #aab;
+}
+.brand-title {
+  font-size: calc(var(--u) * 5);
+  font-weight: 700;
+}

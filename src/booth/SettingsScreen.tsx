@@ -9,6 +9,8 @@ import { listPrinters, type PrinterInfo } from "../lib/printing";
 interface Props {
   initial: BoothSettings;
   onSaved: (s: BoothSettings) => void;
+  onOpenEvents: () => void;
+  onOpenStats: () => void;
   onClose: () => void;
 }
 
@@ -30,7 +32,7 @@ function Field({ label, error, children }: { label: string; error?: string; chil
 
 const msg = (e: unknown) => String(e instanceof Error ? e.message : e);
 
-export default function SettingsScreen({ initial, onSaved, onClose }: Props) {
+export default function SettingsScreen({ initial, onSaved, onOpenEvents, onOpenStats, onClose }: Props) {
   const [draft, setDraft] = useState<BoothSettings>(initial);
   const [cameras, setCameras] = useState<CameraDevice[]>([]);
   const [layouts, setLayouts] = useState<LayoutInfo[]>([]);
@@ -111,6 +113,12 @@ export default function SettingsScreen({ initial, onSaved, onClose }: Props) {
           {status && <span role="status">{status}</span>}
           <button type="button" className="btn btn-primary" onClick={() => void save()}>
             {t("settingsSave")}
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={onOpenEvents}>
+            {t("openEvents")}
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={onOpenStats}>
+            {t("openStats")}
           </button>
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             {t("settingsClose")}

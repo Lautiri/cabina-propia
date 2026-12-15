@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import { captureThumbnailUrl } from "../lib/booth/api";
 import type { TFunction } from "../lib/booth/i18n";
 import type { BoothState } from "../lib/booth/machine";
-import type { BoothSettings } from "../lib/booth/settings";
+import type { EffectiveSettings } from "../lib/booth/events";
 import type { Send } from "./useBooth";
 
 interface ScreenProps {
   state: BoothState;
-  settings: BoothSettings;
+  settings: EffectiveSettings;
+  /** Translated reason the booth cannot start a session (event limits), if any. */
+  blocked?: string | null;
   t: TFunction;
   send: Send;
 }
@@ -40,8 +42,8 @@ function useThumbs(ids: number[]): Record<number, string> {
   return urls;
 }
 
-export function IdleScreen({ state, settings, t, send }: ScreenProps) {
-  const disabled = !state.cameraOk;
+export function IdleScreen({ state, settings, blocked, t, send }: ScreenProps) {
+  const disabled = !state.cameraOk || Boolean(blocked);
   return (
     <button
       type="button"
@@ -49,7 +51,8 @@ export function IdleScreen({ state, settings, t, send }: ScreenProps) {
       disabled={disabled}
       onClick={() => send({ type: "start" })}
     >
-      <span className="cta pulse">{disabled ? t("cameraUnavailable") : t("startCta")}</span>
+      {settings.branding.title && <span className="brand-title">{settings.branding.title}</span>}
+      <span className="cta pulse">{blocked ?? (!state.cameraOk ? t("cameraUnavailable") : t("startCta"))}</span>
       {!disabled && <span className="hint">{settings.welcomeText.trim() || t("idleHint")}</span>}
     </button>
   );
@@ -154,11 +157,18 @@ export function ProgressScreen({ state, t }: ScreenProps) {
 
 export function ThanksScreen({ state, settings, t }: ScreenProps) {
   const warning =
-    state.printWarning === "paperOut" ? t("warnPaperOut") : state.printWarning === "other" ? t("warnPrintOther") : null;
+    state.printWarning === "paperOut"
+      ? t("warnPaperOut")
+      : state.printWarning === "limit"
+        ? t("warnPrintLimit")
+        : state.printWarning === "other"
+          ? t("warnPrintOther")
+          : null;
   return (
     <div className="screen screen-thanks">
       <span className="cta">{t("thanksTitle")}</span>
       <span className="hint">{settings.thanksText.trim() || t("thanksBody")}</span>
+      {settings.phoneText.trim() && <span className="hint">{settings.phoneText}</span>}
       {warning && (
         <p className="notice" role="alert">
           {warning}
