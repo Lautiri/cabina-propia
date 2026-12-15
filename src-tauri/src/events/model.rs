@@ -53,6 +53,36 @@ pub struct EventOverrides {
     /// Text for the phone-number slot shown to guests.
     pub phone_text: Option<String>,
     pub branding: Branding,
+    /// What gets uploaded to Drive for this event.
+    pub upload: UploadOverrides,
+}
+
+/// Per-event Drive upload choices; `None` means the default (strips on, everything else off).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UploadOverrides {
+    pub strips: Option<bool>,
+    pub raw_photos: Option<bool>,
+    /// Videos and GIFs.
+    pub media: Option<bool>,
+}
+
+/// Resolved upload choices for an event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UploadPolicy {
+    pub strips: bool,
+    pub raw_photos: bool,
+    pub media: bool,
+}
+
+impl EventOverrides {
+    pub fn upload_policy(&self) -> UploadPolicy {
+        UploadPolicy {
+            strips: self.upload.strips.unwrap_or(true),
+            raw_photos: self.upload.raw_photos.unwrap_or(false),
+            media: self.upload.media.unwrap_or(false),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -76,6 +106,7 @@ pub struct Event {
     pub status: EventStatus,
     /// Drive folder reference; filled by a later slice.
     pub drive_folder_id: Option<String>,
+    pub drive_folder_url: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -253,9 +284,22 @@ mod tests {
             hard_stop_at: None,
             status: EventStatus::Active,
             drive_folder_id: None,
+            drive_folder_url: None,
             created_at: String::new(),
             updated_at: String::new(),
         }
+    }
+
+    #[test]
+    fn upload_policy_defaults_to_strips_only_and_honors_overrides() {
+        let d = EventOverrides::default().upload_policy();
+        assert_eq!((d.strips, d.raw_photos, d.media), (true, false, false));
+        let o: EventOverrides = serde_json::from_str(r#"{"upload":{"strips":false,"rawPhotos":true,"media":true}}"#).unwrap();
+        let p = o.upload_policy();
+        assert_eq!((p.strips, p.raw_photos, p.media), (false, true, true));
+        // Old stored overrides (no "upload" key) keep working.
+        let old: EventOverrides = serde_json::from_str(r#"{"copies":2}"#).unwrap();
+        assert!(old.upload_policy().strips);
     }
 
     #[test]

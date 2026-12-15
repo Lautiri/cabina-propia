@@ -148,6 +148,37 @@ CREATE TABLE design_cache (
     PRIMARY KEY (remote_id, kind)
 );
 CREATE INDEX idx_design_cache_lru ON design_cache(last_used_at);
+"#,
+// Drive delivery: `uploads` becomes a persistent resumable-upload queue (same shape as print_jobs;
+// times are unix ms). The session URI and bytes_sent survive restarts so a transfer resumes.
+r#"
+ALTER TABLE uploads RENAME COLUMN status TO state;
+ALTER TABLE uploads RENAME COLUMN error TO last_error;
+ALTER TABLE uploads ADD COLUMN event_id INTEGER REFERENCES events(id) ON DELETE SET NULL;
+ALTER TABLE uploads ADD COLUMN composition_id INTEGER REFERENCES compositions(id) ON DELETE SET NULL;
+ALTER TABLE uploads ADD COLUMN kind TEXT NOT NULL DEFAULT 'strip';
+ALTER TABLE uploads ADD COLUMN file_path TEXT NOT NULL DEFAULT '';
+ALTER TABLE uploads ADD COLUMN file_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE uploads ADD COLUMN mime_type TEXT NOT NULL DEFAULT 'application/octet-stream';
+ALTER TABLE uploads ADD COLUMN size INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE uploads ADD COLUMN sha256 TEXT;
+ALTER TABLE uploads ADD COLUMN next_attempt_at INTEGER;
+ALTER TABLE uploads ADD COLUMN session_uri TEXT;
+ALTER TABLE uploads ADD COLUMN bytes_sent INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE uploads ADD COLUMN upload_id TEXT;
+ALTER TABLE uploads ADD COLUMN drive_file_id TEXT;
+ALTER TABLE uploads ADD COLUMN share_id TEXT;
+ALTER TABLE uploads ADD COLUMN share_url TEXT;
+ALTER TABLE uploads ADD COLUMN enqueued_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE uploads ADD COLUMN finished_at TEXT;
+UPDATE uploads SET state = 'queued' WHERE state = 'pending';
+CREATE INDEX idx_uploads_event_sha ON uploads(event_id, sha256);
+CREATE INDEX idx_uploads_composition ON uploads(composition_id);
+CREATE INDEX idx_uploads_event_state ON uploads(event_id, state);
+
+ALTER TABLE events ADD COLUMN drive_folder_url TEXT;
+-- Stable remote key sent as `eventId` so the call is idempotent across retries (and unique across booths).
+ALTER TABLE events ADD COLUMN drive_event_key TEXT;
 "#];
 
 pub fn schema_version(conn: &Connection) -> Result<u32, DbError> {
@@ -205,6 +236,21 @@ mod tests {
             "draft",
             "pre-existing events become drafts"
         );
+    }
+
+    #[test]
+    fn uploads_table_becomes_a_resumable_queue_and_keeps_old_rows() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        run_migrations_to(&mut conn, 5).unwrap();
+        conn.execute("INSERT INTO uploads (status) VALUES ('pending')", []).unwrap();
+        run_migrations(&mut conn).unwrap();
+        let (state, bytes, kind): (String, i64, String) =
+            conn.query_row("SELECT state, bytes_sent, kind FROM uploads", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!((state.as_str(), bytes, kind.as_str()), ("queued", 0, "strip"));
+        for col in ["session_uri", "upload_id", "drive_file_id", "share_url", "sha256", "next_attempt_at"] {
+            conn.prepare(&format!("SELECT {col} FROM uploads")).unwrap();
+        }
+        conn.prepare("SELECT drive_folder_url, drive_event_key FROM events").unwrap();
     }
 
     #[test]

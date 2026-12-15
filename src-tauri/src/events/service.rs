@@ -89,7 +89,7 @@ pub struct EventSummary {
 }
 
 const COLS: &str = "id, name, client_name, starts_at, ends_at, layout_id, design_remote_id, design_overlay_path, overrides, \
-                    max_prints, max_sessions, hard_stop_at, status, drive_folder_id, created_at, updated_at";
+                    max_prints, max_sessions, hard_stop_at, status, drive_folder_id, created_at, updated_at, drive_folder_url";
 
 fn event_from_row(r: &Row<'_>) -> rusqlite::Result<Event> {
     let overrides: String = r.get(8)?;
@@ -110,6 +110,7 @@ fn event_from_row(r: &Row<'_>) -> rusqlite::Result<Event> {
         drive_folder_id: r.get(13)?,
         created_at: r.get(14)?,
         updated_at: r.get(15)?,
+        drive_folder_url: r.get(16)?,
     })
 }
 
@@ -194,6 +195,33 @@ impl EventService {
             params![id, remote_id, overlay_path],
         )?;
         get_event(&conn, id)
+    }
+
+    /// Stores the Drive folder the platform created for the event. Idempotent.
+    pub fn set_drive_folder(&self, id: i64, folder_id: &str, folder_url: Option<&str>) -> Result<Event, EventError> {
+        let conn = self.db.conn();
+        get_event(&conn, id)?;
+        conn.execute(
+            "UPDATE events SET drive_folder_id=?2, drive_folder_url=?3, updated_at=datetime('now') WHERE id=?1",
+            params![id, folder_id, folder_url],
+        )?;
+        get_event(&conn, id)
+    }
+
+    /// Remote key for the event (`eventId` of the Drive API). Generated once and persisted before the
+    /// first call so a retry after a lost response reaches the same remote folder.
+    pub fn drive_event_key(&self, id: i64) -> Result<String, EventError> {
+        let conn = self.db.conn();
+        get_event(&conn, id)?;
+        let existing: Option<String> = conn.query_row("SELECT drive_event_key FROM events WHERE id=?1", [id], |r| r.get(0))?;
+        if let Some(k) = existing {
+            return Ok(k);
+        }
+        let mut bytes = [0u8; 12];
+        getrandom::fill(&mut bytes).map_err(|e| EventError::Io(std::io::Error::other(e.to_string())))?;
+        let key = format!("cab-{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        conn.execute("UPDATE events SET drive_event_key=?2 WHERE id=?1", params![id, key])?;
+        Ok(key)
     }
 
     /// Remote ids of designs that draft/active events still need (never evicted from the cache).
@@ -514,6 +542,18 @@ mod tests {
         assert_eq!((ev.name.as_str(), ev.status, ev.max_prints, ev.max_sessions, ev.hard_stop_at), ("Boda de Ana", EventStatus::Draft, Some(100), Some(50), Some(9_999)));
         assert_eq!(f.svc.get(ev.id).unwrap().overrides, i.overrides);
         assert_eq!((ev.design_remote_id, ev.drive_folder_id), (None, None));
+    }
+
+    #[test]
+    fn drive_folder_is_stored_and_event_key_is_stable() {
+        let f = fx();
+        let ev = f.svc.create(&input("Boda")).unwrap();
+        let key = f.svc.drive_event_key(ev.id).unwrap();
+        assert!(key.starts_with("cab-") && key.len() > 8);
+        assert_eq!(f.svc.drive_event_key(ev.id).unwrap(), key, "same key on every call");
+        let ev = f.svc.set_drive_folder(ev.id, "F1", Some("https://drive.example/F1")).unwrap();
+        assert_eq!((ev.drive_folder_id.as_deref(), ev.drive_folder_url.as_deref()), (Some("F1"), Some("https://drive.example/F1")));
+        assert!(f.svc.set_drive_folder(999, "x", None).is_err());
     }
 
     #[test]
