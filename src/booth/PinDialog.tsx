@@ -1,0 +1,101 @@
+import { useCallback, useEffect, useState } from "react";
+import { verifyOperatorPin } from "../lib/booth/api";
+import type { TFunction } from "../lib/booth/i18n";
+import { pinLockSeconds } from "../lib/booth/operator";
+
+interface Props {
+  t: TFunction;
+  onSuccess: () => void;
+  onCancel: () => void;
+}
+
+const MAX_LEN = 8;
+
+export default function PinDialog({ t, onSuccess, onCancel }: Props) {
+  const [pin, setPin] = useState("");
+  const [failures, setFailures] = useState(0);
+  const [lockedUntil, setLockedUntil] = useState(0);
+  const [now, setNow] = useState(Date.now());
+  const [wrong, setWrong] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(id);
+  }, []);
+
+  const lockLeft = Math.max(0, Math.ceil((lockedUntil - now) / 1000));
+  const locked = lockLeft > 0;
+
+  const submit = useCallback(async () => {
+    if (busy || locked || pin.length < 4) return;
+    setBusy(true);
+    try {
+      if (await verifyOperatorPin(pin)) {
+        onSuccess();
+        return;
+      }
+      const f = failures + 1;
+      setFailures(f);
+      setWrong(true);
+      const lock = pinLockSeconds(f);
+      if (lock > 0) setLockedUntil(Date.now() + lock * 1000);
+    } finally {
+      setPin("");
+      setBusy(false);
+    }
+  }, [busy, locked, pin, failures, onSuccess]);
+
+  const press = useCallback(
+    (d: string) => {
+      if (locked) return;
+      setWrong(false);
+      setPin((p) => (p.length < MAX_LEN ? p + d : p));
+    },
+    [locked],
+  );
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (/^\d$/.test(e.key)) press(e.key);
+      else if (e.key === "Backspace") setPin((p) => p.slice(0, -1));
+      else if (e.key === "Enter") void submit();
+      else if (e.key === "Escape") onCancel();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [press, submit, onCancel]);
+
+  return (
+    <div className="pin-backdrop" role="dialog" aria-modal="true" aria-label={t("pinTitle")}>
+      <div className="pin-card">
+        <h2>{t("pinTitle")}</h2>
+        <p className="pin-dots" aria-label={t("pinPrompt")}>
+          {pin.length === 0 ? t("pinPrompt") : "●".repeat(pin.length)}
+        </p>
+        <p className="pin-msg" role="alert">
+          {locked ? t("pinLocked", { s: lockLeft }) : wrong ? t("pinWrong") : " "}
+        </p>
+        <div className="keypad">
+          {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => (
+            <button key={d} type="button" onClick={() => press(d)} disabled={locked}>
+              {d}
+            </button>
+          ))}
+          <button type="button" onClick={() => setPin((p) => p.slice(0, -1))} disabled={locked}>
+            ⌫<span className="sr-only">{t("pinDelete")}</span>
+          </button>
+          <button type="button" onClick={() => press("0")} disabled={locked}>
+            0
+          </button>
+          <button type="button" className="accent" onClick={() => void submit()} disabled={locked || pin.length < 4}>
+            {t("pinEnter")}
+          </button>
+        </div>
+        <button type="button" className="link" onClick={onCancel}>
+          {t("pinCancel")}
+        </button>
+      </div>
+    </div>
+  );
+}

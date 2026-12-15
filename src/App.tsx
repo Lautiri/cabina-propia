@@ -1,9 +1,11 @@
 import { useState } from "react";
+import BoothApp from "./booth/BoothApp";
 import CameraTest from "./CameraTest";
 import CompositionTest from "./CompositionTest";
 import PrintTest from "./PrintTest";
 
-function App() {
+/** The booth is the product; the hardware test screens stay reachable at `#dev` for diagnostics. */
+function DevScreens() {
   const [screen, setScreen] = useState<"camera" | "composition" | "print">("camera");
   return (
     <>
@@ -21,6 +23,10 @@ function App() {
       {screen === "camera" ? <CameraTest /> : screen === "composition" ? <CompositionTest /> : <PrintTest />}
     </>
   );
+}
+
+function App() {
+  return window.location.hash === "#dev" ? <DevScreens /> : <BoothApp />;
 }
 
 export default App;
