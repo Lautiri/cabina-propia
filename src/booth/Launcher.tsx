@@ -8,10 +8,12 @@ interface Props {
   eventName: string | null;
   onStart: (mode: AppMode) => void;
   onOperator: () => void;
+  /** Opens the PIN-protected operator console. */
+  onManual: () => void;
 }
 
 /** First screen after boot: pick the experience. Large targets, usable with a mouse or touch. */
-export default function Launcher({ t, recommended, eventName, onStart, onOperator }: Props) {
+export default function Launcher({ t, recommended, eventName, onStart, onOperator, onManual }: Props) {
   const choices: { mode: AppMode; label: string }[] = [
     { mode: "booth", label: t("launcherBooth") },
     { mode: "mirror", label: t("launcherMirror") },
@@ -34,6 +36,9 @@ export default function Launcher({ t, recommended, eventName, onStart, onOperato
           </button>
         ))}
       </div>
+      <button type="button" className="btn btn-secondary launcher-operator" onClick={onManual}>
+        {t("launcherManual")}
+      </button>
       <button type="button" className="btn btn-secondary launcher-operator" onClick={onOperator}>
         {t("launcherSettings")}
       </button>

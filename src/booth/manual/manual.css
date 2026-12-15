@@ -1,0 +1,40 @@
+/* Operator console: three columns on a 1920x1080 landscape screen. Sizes in rem/px (it is an operator UI, not the kiosk). */
+.man { position: fixed; inset: 0; display: grid; grid-template: "head head head" auto "cam gallery side" 1fr / 380px 1fr 360px; gap: 12px; padding: 12px; background: var(--bg); color: var(--fg); user-select: none; overflow: hidden; }
+.man-head { grid-area: head; display: flex; align-items: center; gap: 16px; }
+.man-head h1 { margin: 0; font-size: 1.4rem; flex: 1; }
+.man-hints kbd { margin-right: 6px; padding: 2px 6px; border: 1px solid #556; border-radius: 4px; font-size: 0.8rem; background: #1b1b2a; }
+.man-cam { grid-area: cam; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+.man-preview { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 8px; overflow: hidden; }
+.man-preview .preview-wrap, .man-preview canvas { width: 100%; height: 100%; }
+.man-count { position: absolute; inset: 0; display: grid; place-items: center; font-size: 8rem; font-weight: 800; text-shadow: 0 0 24px #000; }
+.man-shoot { font-size: 1.6rem; padding: 18px; }
+.man-fields { display: grid; gap: 8px; }
+.man-fields label, .man-filters label, .man-slider { display: flex; flex-direction: column; gap: 2px; font-size: 0.85rem; }
+.man-gallery { grid-area: gallery; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
+.man-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 8px; }
+.man-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.man-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.man-card { position: relative; border: 2px solid transparent; border-radius: 6px; overflow: hidden; background: #14141f; cursor: pointer; content-visibility: auto; contain-intrinsic-size: 150px 225px; }
+.man-card:focus-visible { outline: 2px solid var(--accent-2); }
+.man-selected { border-color: var(--accent); }
+.man-thumb { aspect-ratio: 2 / 3; background: #1b1b2a; }
+.man-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.man-thumb-ph { display: block; width: 100%; height: 100%; }
+.man-badges { position: absolute; left: 4px; bottom: 4px; display: flex; flex-wrap: wrap; gap: 3px; font-size: 0.7rem; }
+.man-badges span { background: rgba(0, 0, 0, 0.7); padding: 1px 5px; border-radius: 3px; }
+.man-badges .man-bad { background: #b3261e; }
+.man-sentinel { min-height: 24px; text-align: center; opacity: 0.7; }
+.man-side { grid-area: side; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+.man-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.man-audit ul { list-style: none; margin: 0; padding: 0; font-size: 0.85rem; }
+.man-audit li { padding: 3px 0; border-bottom: 1px solid #223; }
+.man-path { opacity: 0.7; font-size: 0.8rem; word-break: break-all; }
+.man-toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; gap: 12px; align-items: center; background: #1f1f33; padding: 10px 16px; border-radius: 8px; box-shadow: 0 4px 24px #000a; }
+.man-dialog { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, 0.7); z-index: 50; }
+.man-dialog-box { background: #14141f; padding: 20px; border-radius: 10px; max-width: 520px; max-height: 90vh; overflow-y: auto; }
+.man-dialog-box.man-wide { max-width: 900px; width: 90vw; }
+.man-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 8px 0; }
+.man-alts { display: flex; gap: 6px; overflow-x: auto; padding: 4px 0; }
+.man-alt { width: 90px; flex: none; padding: 0; border: 2px solid transparent; background: none; cursor: pointer; }
+.man-on { border-color: var(--accent); outline: 2px solid var(--accent); }
+.man-qr svg { width: 280px; height: 280px; background: #fff; padding: 8px; }

@@ -26,6 +26,7 @@ import LivePreview from "./LivePreview";
 import PinDialog from "./PinDialog";
 import SettingsScreen from "./SettingsScreen";
 import StatsScreen from "./StatsScreen";
+import ManualConsole from "./manual/ManualConsole";
 import UploadsScreen from "./UploadsScreen";
 import {
   CapturingScreen,
@@ -44,7 +45,7 @@ import { useBooth } from "./useBooth";
 import { useShareQr } from "./useShareQr";
 import "./booth.css";
 
-type View = "booth" | "pin" | "settings" | "events" | "stats" | "uploads" | "diagnostics";
+type View = "booth" | "pin" | "manual" | "settings" | "events" | "stats" | "uploads" | "diagnostics";
 
 /** What the app is showing: the launcher, or one of the two guest experiences. */
 type Shell = "launcher" | AppMode;
@@ -138,6 +139,8 @@ interface BoothProps {
 
 function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view, setView, statsEventId, setStatsEventId, pendingUploads, onSaved, onRefresh }: BoothProps) {
   const [gate, setGate] = useState<LimitCode | null>(null);
+  // What the PIN opens: the operator settings or the manual-mode console.
+  const [pinTarget, setPinTarget] = useState<"settings" | "manual">("settings");
   const { state, send } = useBooth(flow, slots, deviceId, setGate);
   const qr = useShareQr(state.phase, state.clip ? state.clip.uploadId : state.compositionId, state.clip ? "upload" : "composition");
   // Thanks stays up longer while the QR is pending or on screen.
@@ -148,8 +151,9 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
   const tOperator = useMemo(() => makeT(settings.language), [settings.language]);
   const tapsRef = useRef<number[]>([]);
 
-  const openOperator = useCallback(() => {
+  const openOperator = useCallback((target: "settings" | "manual" = "settings") => {
     send({ type: "reset" });
+    setPinTarget(target);
     setView("pin");
   }, [send, setView]);
 
@@ -216,6 +220,9 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
       />
     );
   }
+  if (view === "manual") {
+    return <ManualConsole t={tOperator} flow={flow} deviceId={deviceId} onClose={() => { setView("booth"); onRefresh(); }} />;
+  }
   if (view === "events") {
     return (
       <EventsScreen
@@ -240,7 +247,7 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
   }
 
   const blocked = gate ? t(limitMessageKey(gate)) : null;
-  const pin = view === "pin" && <PinDialog t={t} onCancel={() => setView("booth")} onSuccess={() => setView("settings")} />;
+  const pin = view === "pin" && <PinDialog t={t} onCancel={() => setView("booth")} onSuccess={() => setView(pinTarget)} />;
   if (shell === "launcher") {
     return (
       <div className="booth">
@@ -252,7 +259,8 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
             void rememberMode(mode).catch(() => undefined);
             setShell(mode);
           }}
-          onOperator={openOperator}
+          onOperator={() => openOperator()}
+          onManual={() => openOperator("manual")}
         />
         {pin}
       </div>
