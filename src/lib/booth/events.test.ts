@@ -91,6 +91,17 @@ describe("form <-> input conversion", () => {
     expect(eventToForm(rec)).toEqual(form);
   });
 
+  it("the event mode is optional and round-trips", () => {
+    expect(formToInput(valid()).overrides.mode).toBeNull();
+    expect(formToInput(valid({ mode: "mirror" })).overrides.mode).toBe("mirror");
+    expect(formToInput(valid({ mode: "garbage" })).overrides.mode).toBeNull();
+    const form = valid({ mode: "mirror" });
+    const rec = { ...formToInput(form), id: 1, status: "draft" } as EventRecord;
+    expect(eventToForm(rec)).toEqual(form);
+    const legacy = { ...rec, overrides: { ...rec.overrides, mode: undefined } } as unknown as EventRecord;
+    expect(eventToForm(legacy).mode).toBe("");
+  });
+
   it("upload choices default to strips only and survive the round trip", () => {
     expect(formToInput(valid()).overrides.upload).toEqual({ strips: true, rawPhotos: false, media: false });
     const form = valid({ uploadStrips: false, uploadRawPhotos: true, uploadMedia: true });

@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { TKey } from "./i18n";
 import type { FinishPayload } from "./sessions";
 import { MAX_TEXT_CHARS, parseSettings, type BoothSettings } from "./settings";
+import { isAppMode, type AppMode } from "../mirror/settings";
 
 export const MAX_NAME_CHARS = 80;
 export const MAX_LIMIT = 1_000_000;
@@ -15,6 +16,8 @@ export interface Branding {
 }
 
 export interface EventOverrides {
+  /** Guest experience for this event; null uses the global default. */
+  mode: AppMode | null;
   shotsPerSession: number | null;
   countdownSeconds: number | null;
   copies: number | null;
@@ -87,6 +90,8 @@ export interface EventForm {
   startsAt: string;
   endsAt: string;
   layoutId: string;
+  /** "" (use the default), "booth" or "mirror". */
+  mode: string;
   shotsPerSession: string;
   countdownSeconds: string;
   copies: string;
@@ -109,6 +114,7 @@ export const emptyForm = (layoutId = ""): EventForm => ({
   startsAt: "",
   endsAt: "",
   layoutId,
+  mode: "",
   shotsPerSession: "",
   countdownSeconds: "",
   copies: "",
@@ -156,6 +162,7 @@ export function formToInput(f: EventForm): EventInput {
     endsAt: f.endsAt || null,
     layoutId: f.layoutId,
     overrides: {
+      mode: isAppMode(f.mode) ? f.mode : null,
       shotsPerSession: optInt(f.shotsPerSession),
       countdownSeconds: optInt(f.countdownSeconds),
       copies: optInt(f.copies),
@@ -180,6 +187,7 @@ export function eventToForm(e: EventRecord): EventForm {
     startsAt: e.startsAt ?? "",
     endsAt: e.endsAt ?? "",
     layoutId: e.layoutId,
+    mode: o.mode ?? "",
     shotsPerSession: n(o.shotsPerSession),
     countdownSeconds: n(o.countdownSeconds),
     copies: n(o.copies),

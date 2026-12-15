@@ -1,5 +1,7 @@
 /** Mirrors `src-tauri/src/booth/settings.rs`; the Rust side stays the source of truth on save. */
 
+import { DEFAULT_MIRROR, isAppMode, mergeMirror, validateMirror, type AppMode, type MirrorSettings } from "../mirror/settings";
+
 export const SCHEMA_VERSION = 1;
 export const MAX_TEXT_CHARS = 80;
 
@@ -26,6 +28,11 @@ export interface BoothSettings {
   welcomeText: string;
   thanksText: string;
   language: Language;
+  /** Default guest experience; an event may override it. */
+  mode: AppMode;
+  /** Skip the launcher on boot and start the last mode. */
+  autoStartLastMode: boolean;
+  mirror: MirrorSettings;
 }
 
 export const DEFAULT_SETTINGS: BoothSettings = {
@@ -49,6 +56,9 @@ export const DEFAULT_SETTINGS: BoothSettings = {
   welcomeText: "",
   thanksText: "",
   language: "es",
+  mode: "booth",
+  autoStartLastMode: false,
+  mirror: DEFAULT_MIRROR,
 };
 
 export interface Issue {
@@ -93,6 +103,9 @@ const RULES: { [K in keyof BoothSettings]: Rule } = {
   welcomeText: text,
   thanksText: text,
   language: oneOf("es", "en"),
+  mode: (v) => (isAppMode(v) ? null : "must be booth or mirror"),
+  autoStartLastMode: bool,
+  mirror: (v) => validateMirror(v)[0]?.message ?? null,
 };
 
 export function validateSettings(input: unknown): ValidationResult {
@@ -111,6 +124,7 @@ export function validateSettings(input: unknown): ValidationResult {
 /** Stored (possibly partial or stale) data -> valid settings; anything unusable falls back to defaults. */
 export function parseSettings(stored: unknown): BoothSettings {
   if (typeof stored !== "object" || stored === null) return DEFAULT_SETTINGS;
-  const r = validateSettings({ ...DEFAULT_SETTINGS, ...(stored as object), schemaVersion: SCHEMA_VERSION });
+  const s = stored as { mirror?: unknown };
+  const r = validateSettings({ ...DEFAULT_SETTINGS, ...s, mirror: mergeMirror(s.mirror), schemaVersion: SCHEMA_VERSION });
   return r.ok ? r.value : DEFAULT_SETTINGS;
 }
