@@ -5,6 +5,7 @@ pub mod compositor;
 pub mod db;
 pub mod design_api;
 pub mod events;
+pub mod manual;
 pub mod media;
 pub mod printing;
 pub mod state;

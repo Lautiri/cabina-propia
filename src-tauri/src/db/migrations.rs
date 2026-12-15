@@ -219,6 +219,38 @@ CREATE TABLE media (
 );
 CREATE INDEX idx_media_job ON media(job_id);
 CREATE INDEX idx_media_event ON media(event_id, created_at);
+"#,
+// Operator manual mode: sessions know who ran them, captures/compositions know their session, and compositions are
+// versioned (a recompose adds a row, never rewrites one). `hidden_at` is the soft delete (unix ms).
+r#"
+ALTER TABLE sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'guest';
+ALTER TABLE captures ADD COLUMN session_id INTEGER REFERENCES sessions(id) ON DELETE SET NULL;
+ALTER TABLE compositions ADD COLUMN session_id INTEGER REFERENCES sessions(id) ON DELETE SET NULL;
+ALTER TABLE compositions ADD COLUMN source TEXT NOT NULL DEFAULT 'guest';
+ALTER TABLE compositions ADD COLUMN overlay_path TEXT;
+ALTER TABLE compositions ADD COLUMN texts TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE compositions ADD COLUMN root_id INTEGER;
+ALTER TABLE compositions ADD COLUMN parent_id INTEGER REFERENCES compositions(id) ON DELETE SET NULL;
+ALTER TABLE compositions ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE compositions ADD COLUMN is_head INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE compositions ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE compositions ADD COLUMN hidden_at INTEGER;
+UPDATE compositions SET root_id = id;
+-- Keyset gallery: (event_id, created_at) is already indexed and the rowid tie-break rides along, so a backwards scan
+-- yields `created_at DESC, id DESC` with no sort. This one serves the "all events" scope.
+CREATE INDEX idx_compositions_created ON compositions(created_at);
+CREATE INDEX idx_compositions_root ON compositions(root_id);
+CREATE INDEX idx_captures_session ON captures(session_id);
+
+CREATE TABLE operator_actions (
+    id         INTEGER PRIMARY KEY,
+    at         INTEGER NOT NULL,
+    event_id   INTEGER REFERENCES events(id) ON DELETE SET NULL,
+    action     TEXT NOT NULL,
+    target_ids TEXT NOT NULL DEFAULT '[]',
+    params     TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX idx_operator_actions_event ON operator_actions(event_id, id);
 "#];
 
 pub fn schema_version(conn: &Connection) -> Result<u32, DbError> {
