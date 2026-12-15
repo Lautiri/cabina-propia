@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::Connection;
 
-pub use migrations::{run_migrations, schema_version};
+pub use migrations::{run_migrations, run_migrations_to, schema_version};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {

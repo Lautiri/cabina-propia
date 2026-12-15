@@ -84,6 +84,53 @@ ALTER TABLE print_jobs ADD COLUMN enqueued_at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE print_jobs ADD COLUMN finished_at TEXT;
 UPDATE print_jobs SET state = 'queued' WHERE state = 'pending';
 CREATE INDEX idx_print_jobs_composition ON print_jobs(composition_id);
+"#,
+// Events + statistics. Rows created before this migration keep event_id NULL, which means
+// "no event"; print jobs inherit the event of their composition. Times on sessions are unix ms.
+r#"
+ALTER TABLE events ADD COLUMN client_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE events ADD COLUMN layout_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE events ADD COLUMN design_remote_id TEXT;
+ALTER TABLE events ADD COLUMN design_overlay_path TEXT;
+ALTER TABLE events ADD COLUMN overrides TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE events ADD COLUMN max_prints INTEGER;
+ALTER TABLE events ADD COLUMN max_sessions INTEGER;
+ALTER TABLE events ADD COLUMN hard_stop_at INTEGER;
+ALTER TABLE events ADD COLUMN status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'active', 'closed'));
+ALTER TABLE events ADD COLUMN drive_folder_id TEXT;
+CREATE UNIQUE INDEX idx_events_one_active ON events(status) WHERE status = 'active';
+
+ALTER TABLE print_jobs ADD COLUMN event_id INTEGER REFERENCES events(id) ON DELETE SET NULL;
+UPDATE print_jobs SET event_id = (SELECT c.event_id FROM compositions c WHERE c.id = print_jobs.composition_id);
+
+DROP INDEX idx_captures_event;
+DROP INDEX idx_compositions_event;
+CREATE INDEX idx_captures_event_created ON captures(event_id, created_at);
+CREATE INDEX idx_compositions_event_created ON compositions(event_id, created_at);
+CREATE INDEX idx_print_jobs_event_created ON print_jobs(event_id, created_at);
+
+CREATE TABLE sessions (
+    id             INTEGER PRIMARY KEY,
+    event_id       INTEGER REFERENCES events(id) ON DELETE SET NULL,
+    started_at     INTEGER NOT NULL,
+    ended_at       INTEGER,
+    outcome        TEXT CHECK (outcome IN ('completed', 'abandoned', 'error')),
+    error_kind     TEXT,
+    shots_taken    INTEGER NOT NULL DEFAULT 0,
+    retakes        INTEGER NOT NULL DEFAULT 0,
+    printed_copies INTEGER NOT NULL DEFAULT 0,
+    created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_sessions_event_started ON sessions(event_id, started_at);
+
+CREATE TABLE event_summaries (
+    event_id   INTEGER PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,
+    closed_at  INTEGER NOT NULL,
+    stats      TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 "#];
 
 pub fn schema_version(conn: &Connection) -> Result<u32, DbError> {
@@ -91,12 +138,74 @@ pub fn schema_version(conn: &Connection) -> Result<u32, DbError> {
 }
 
 pub fn run_migrations(conn: &mut Connection) -> Result<(), DbError> {
+    run_migrations_to(conn, MIGRATIONS.len())
+}
+
+/// Applies pending migrations up to and including schema version `target` (tests use this to seed old data).
+pub fn run_migrations_to(conn: &mut Connection, target: usize) -> Result<(), DbError> {
     let current = schema_version(conn)? as usize;
-    for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
+    for (i, sql) in MIGRATIONS.iter().enumerate().take(target).skip(current) {
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", (i + 1) as u32)?;
         tx.commit()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn count(conn: &Connection, sql: &str) -> i64 {
+        conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn backfill_keeps_old_rows_as_no_event_and_print_jobs_inherit_composition_event() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        run_migrations_to(&mut conn, 3).unwrap();
+        conn.execute("INSERT INTO events (name) VALUES ('old party')", []).unwrap();
+        conn.execute("INSERT INTO captures (path, width, height, kind) VALUES ('a.jpg', 1, 1, 'still')", []).unwrap();
+        for (id, event) in [(1, Some(1)), (2, None)] {
+            conn.execute(
+                "INSERT INTO compositions (id, event_id, layout_id, capture_ids, options, path, preview_path, width, height)
+                 VALUES (?1, ?2, 'l', '[]', '{}', 'p', 'pp', 1, 1)",
+                rusqlite::params![id, event],
+            )
+            .unwrap();
+            conn.execute("INSERT INTO print_jobs (composition_id, printer, state) VALUES (?1, 'P', 'done')", [id]).unwrap();
+        }
+        conn.execute("INSERT INTO print_jobs (printer, state) VALUES ('P', 'done')", []).unwrap();
+
+        run_migrations(&mut conn).unwrap();
+
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM captures WHERE event_id IS NULL"), 1, "old captures stay 'no event'");
+        assert_eq!(count(&conn, "SELECT event_id FROM print_jobs WHERE composition_id = 1"), 1);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM print_jobs WHERE event_id IS NULL"), 2);
+        assert_eq!(
+            conn.query_row("SELECT status FROM events WHERE id = 1", [], |r| r.get::<_, String>(0)).unwrap(),
+            "draft",
+            "pre-existing events become drafts"
+        );
+    }
+
+    #[test]
+    fn at_most_one_event_can_be_active() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        run_migrations(&mut conn).unwrap();
+        conn.execute("INSERT INTO events (name, status) VALUES ('a', 'active')", []).unwrap();
+        conn.execute("INSERT INTO events (name, status) VALUES ('b', 'closed')", []).unwrap();
+        conn.execute("INSERT INTO events (name, status) VALUES ('c', 'draft')", []).unwrap();
+        assert!(conn.execute("INSERT INTO events (name, status) VALUES ('d', 'active')", []).is_err());
+    }
+
+    #[test]
+    fn stats_tables_have_the_event_indexes() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        run_migrations(&mut conn).unwrap();
+        for idx in ["idx_sessions_event_started", "idx_print_jobs_event_created", "idx_captures_event_created", "idx_compositions_event_created"] {
+            assert_eq!(count(&conn, &format!("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='{idx}'")), 1, "{idx}");
+        }
+    }
 }
