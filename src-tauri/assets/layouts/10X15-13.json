@@ -1,0 +1,46 @@
+{
+  "id": "10X15-13",
+  "name": "Horizontal 3 fotos rotadas",
+  "width": 1800,
+  "height": 1200,
+  "slots": [
+    {
+      "photo": 0,
+      "x": 22,
+      "y": 56,
+      "w": 584,
+      "h": 778,
+      "z": 2,
+      "rotation": -90
+    },
+    {
+      "photo": 1,
+      "x": 606,
+      "y": 56,
+      "w": 581,
+      "h": 775,
+      "z": 2,
+      "rotation": -90
+    },
+    {
+      "photo": 2,
+      "x": 1191,
+      "y": 59,
+      "w": 581,
+      "h": 775,
+      "z": 2,
+      "rotation": -90
+    }
+  ],
+  "texts": [
+    {
+      "name": "phone",
+      "x": 769,
+      "y": 0,
+      "w": 297,
+      "h": 56,
+      "color": "#000000",
+      "align": "center"
+    }
+  ]
+}
