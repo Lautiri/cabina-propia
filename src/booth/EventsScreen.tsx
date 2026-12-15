@@ -18,6 +18,7 @@ import {
 } from "../lib/booth/events";
 import { MAX_TEXT_CHARS } from "../lib/booth/settings";
 import { listLayouts, type LayoutInfo } from "../lib/compositor";
+import { ApiSettings, DesignPicker, PreEventCheck } from "./DesignPanels";
 
 interface Props {
   t: TFunction;
@@ -54,6 +55,7 @@ export default function EventsScreen({ t, onChanged, onOpenStats, onClose }: Pro
   const [status, setStatus] = useState<string | null>(null);
   /** Two-step destructive actions: `close:<id>` / `delete:<id>`. */
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [showApi, setShowApi] = useState(false);
 
   const reload = useCallback(async () => {
     try {
@@ -155,6 +157,14 @@ export default function EventsScreen({ t, onChanged, onOpenStats, onClose }: Pro
             </select>
           </Field>
         </section>
+        {editing.id === null ? (
+          <p className="notice">{t("designSaveFirst")}</p>
+        ) : (
+          (() => {
+            const current = events.find((e) => e.id === editing.id);
+            return current ? <DesignPicker t={t} event={current} onAssigned={() => void reload()} /> : null;
+          })()
+        )}
         <section>
           <h2>{t("sectionOverrides")}</h2>
           <p className="notice">{t("overridesHint")}</p>
@@ -186,11 +196,15 @@ export default function EventsScreen({ t, onChanged, onOpenStats, onClose }: Pro
           <button type="button" className="btn btn-primary" onClick={startNew}>
             {t("newEvent")}
           </button>
+          <button type="button" className="btn btn-secondary" onClick={() => setShowApi(!showApi)}>
+            {t("sectionDesignApi")}
+          </button>
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             {t("backToSettings")}
           </button>
         </div>
       </header>
+      {showApi && <ApiSettings t={t} />}
       <p className="notice">{active ? t("activeEventLine", { name: active.name }) : t("noActiveEvent")}</p>
       {events.length === 0 && <p>{t("eventsEmpty")}</p>}
       <ul className="event-list">
@@ -234,6 +248,7 @@ export default function EventsScreen({ t, onChanged, onOpenStats, onClose }: Pro
                 </button>
               )}
             </div>
+            {e.status !== "closed" && <PreEventCheck t={t} eventId={e.id} />}
           </li>
         ))}
       </ul>

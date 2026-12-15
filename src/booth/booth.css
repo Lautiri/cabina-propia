@@ -492,3 +492,77 @@ body,
   font-size: calc(var(--u) * 5);
   font-weight: 700;
 }
+
+/* Operator: design platform (connection, gallery, pre-event check). */
+.api-ok {
+  color: #7be495;
+}
+.api-error {
+  color: #ff8a80;
+}
+.badge {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  background: rgba(255, 255, 255, 0.12);
+}
+.badge-offline {
+  background: rgba(255, 179, 0, 0.22);
+  width: fit-content;
+}
+.badge-stale {
+  background: rgba(255, 179, 0, 0.22);
+}
+.design-gallery {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px;
+}
+.design-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.design-card.assigned {
+  outline: 2px solid var(--accent);
+}
+.design-thumb {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  object-fit: contain;
+  border-radius: 8px;
+  background: repeating-conic-gradient(rgba(255, 255, 255, 0.08) 0% 25%, transparent 0% 50%) 50% / 16px 16px;
+}
+.design-generate {
+  margin-top: 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.pre-check {
+  flex-basis: 100%;
+}
+.check-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.check-ok {
+  color: #7be495;
+}
+.check-warn {
+  color: #ffd166;
+}
+.check-fail {
+  color: #ff8a80;
+}
