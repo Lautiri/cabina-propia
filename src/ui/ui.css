@@ -1,0 +1,202 @@
+/* Shared primitives. All classes are prefixed ui- to coexist with booth.css. */
+.ui-eyebrow {
+  margin: 0;
+  font: 700 11px/1.3 var(--font-text);
+  letter-spacing: 1.6px;
+  text-transform: uppercase;
+  color: var(--coral-ink);
+}
+.ui-display {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: -0.5px;
+  color: var(--ink);
+}
+.ui-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  color: var(--ink);
+}
+.ui-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 18px;
+  min-height: 40px;
+  font: 700 13px/1.2 var(--font-text);
+  color: var(--ink);
+  background: var(--card);
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+.ui-pill.solid {
+  background: var(--ink);
+  color: var(--paper);
+}
+.ui-pill.solid:active:not(:disabled) {
+  background: var(--ink-2);
+}
+.ui-pill.accent {
+  background: var(--coral-ink);
+  border-color: var(--coral-ink);
+  color: #fff;
+}
+.ui-pill:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.ui-pill:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.ui-stepper {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ui-stepper-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.ui-stepper-value {
+  min-width: 2ch;
+  font-size: 40px;
+  line-height: 1;
+  text-align: center;
+}
+.ui-stepper-unit {
+  color: var(--muted);
+  font: 600 13px var(--font-text);
+}
+.ui-stepcircle {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--paper);
+  font: 700 22px/1 var(--font-text);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+.ui-stepcircle:active:not(:disabled) {
+  transform: scale(0.93);
+  background: var(--ink-2);
+}
+.ui-stepcircle:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.ui-field {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 12px;
+  font: 400 14px var(--font-text);
+  color: var(--ink);
+  background: var(--field);
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-field);
+}
+.ui-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.4);
+  color: var(--paper);
+  font: 700 12px var(--font-text);
+}
+.ui-stage {
+  background: var(--stage-grad);
+  border-radius: var(--radius-stage);
+  box-shadow: var(--shadow-stage);
+  overflow: hidden;
+  position: relative;
+}
+.ui-topbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 16px 0;
+}
+.ui-topbar-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ui-topbar-title .ui-display {
+  font-size: 28px;
+  line-height: 1.1;
+}
+.ui-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ui-back {
+  width: 46px;
+  height: 46px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: var(--card);
+  color: var(--ink);
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  cursor: pointer;
+}
+.ui-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: 600 13px var(--font-text);
+  color: var(--ink);
+}
+.ui-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.ui-dot.warn {
+  background: #c47f12;
+}
+.ui-dot.live {
+  background: var(--coral);
+  box-shadow: 0 0 8px var(--coral);
+}
+
+.ui-pill:focus-visible,
+.ui-stepcircle:focus-visible,
+.ui-back:focus-visible,
+.ui-field:focus-visible {
+  outline: 2px solid var(--coral);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-pill,
+  .ui-stepcircle,
+  .ui-pill:active,
+  .ui-stepcircle:active {
+    transition: none;
+    transform: none;
+  }
+}
