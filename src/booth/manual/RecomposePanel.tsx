@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import Pill from "../../ui/Pill";
 import type { TFunction } from "../../lib/booth/i18n";
 import { listAlternatives, listVersions, recompose, retakeCapture, type CaptureRef, type Grading, type VersionInfo } from "../../lib/manual/api";
 import type { GalleryItem } from "../../lib/manual/gallery";
@@ -92,14 +93,14 @@ export default function RecomposePanel({ t, item, layouts, deviceId, onClose, on
         </div>
         <div className="man-row">
           {Array.from({ length: slots }, (_, i) => (
-            <button key={i} type="button" className={`btn btn-secondary${slot === i ? " man-on" : ""}`} onClick={() => setSlot(i)}>
+            <Pill key={i} className={slot === i ? "man-on" : ""} onClick={() => setSlot(i)}>
               {t("manualSlot", { n: i + 1 })}
               {swaps[i] ? " *" : ""}
-            </button>
+            </Pill>
           ))}
-          <button type="button" className="btn btn-secondary" onClick={() => void retake()} disabled={!deviceId}>
+          <Pill onClick={() => void retake()} disabled={!deviceId}>
             {t("manualRetake")}
-          </button>
+          </Pill>
         </div>
         <p>{t("manualPickPhoto")}</p>
         <div className="man-alts">
@@ -114,14 +115,14 @@ export default function RecomposePanel({ t, item, layouts, deviceId, onClose, on
             {t("manualVersions")}: {versions.map((v) => t("manualVersionN", { n: v.version })).join(" · ")}
           </p>
         )}
-        {error && <p className="api-error" role="alert">{error}</p>}
+        {error && <p className="op-error-text" role="alert">{error}</p>}
         <div className="settings-actions">
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void apply()}>
+          <Pill variant="solid" disabled={busy} onClick={() => void apply()}>
             {t("manualRecomposeApply")}
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
+          </Pill>
+          <Pill onClick={onClose}>
             {t("manualCancel")}
-          </button>
+          </Pill>
         </div>
       </div>
     </div>

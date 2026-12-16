@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import Pill from "../ui/Pill";
 import type { TFunction } from "../lib/booth/i18n";
 import { isKnownTextKey, loadScript, saveScript } from "../lib/mirror/api";
 import { BAUD_RATES, TRIGGER_KINDS, type MirrorSettings, type TriggerKind } from "../lib/mirror/settings";
@@ -102,7 +103,7 @@ export default function MirrorSettingsSection({ t, value, onChange, errors, onOp
   return (
     <section>
       <h2>{t("sectionMirror")}</h2>
-      <fieldset className={`field${err("sources") ? " invalid" : ""}`}>
+      <fieldset className={`field op-fieldset${err("sources") ? " invalid" : ""}`}>
         <legend className="field-label">{t("mirrorSources")}</legend>
         {TRIGGER_KINDS.map((k) => (
           <label key={k} className="check">
@@ -165,11 +166,11 @@ export default function MirrorSettingsSection({ t, value, onChange, errors, onOp
           {t(k === "print" ? "mirrorPrint" : k === "posePrompts" ? "mirrorPosePrompts" : "mirrorSound")}
         </label>
       ))}
-      <button type="button" className="btn btn-secondary" onClick={onOpenDiagnostics}>
-        {t("diagOpen")}
-      </button>
+      <div className="actions">
+        <Pill onClick={onOpenDiagnostics}>{t("diagOpen")}</Pill>
+      </div>
 
-      <h3>{t("scriptSteps")}</h3>
+      <h3 className="ui-eyebrow">{t("scriptSteps")}</h3>
       <ul className="step-list">
         {(["intro", "perShot"] as const).flatMap((part) =>
           script[part].map((s, i) => (
@@ -186,12 +187,8 @@ export default function MirrorSettingsSection({ t, value, onChange, errors, onOp
         <textarea rows={12} spellCheck={false} value={json} onChange={(e) => setJson(e.target.value)} />
       </Field>
       <div className="settings-actions">
-        <button type="button" className="btn btn-secondary" onClick={applyJson}>
-          {t("scriptApply")}
-        </button>
-        <button type="button" className="btn btn-secondary" onClick={() => void persist(DEFAULT_SCRIPT)}>
-          {t("scriptReset")}
-        </button>
+        <Pill onClick={applyJson}>{t("scriptApply")}</Pill>
+        <Pill onClick={() => void persist(DEFAULT_SCRIPT)}>{t("scriptReset")}</Pill>
       </div>
     </section>
   );

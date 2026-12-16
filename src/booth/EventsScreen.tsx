@@ -19,6 +19,10 @@ import {
 import { MAX_TEXT_CHARS } from "../lib/booth/settings";
 import { listLayouts, type LayoutInfo } from "../lib/compositor";
 import { ApiSettings, DesignPicker, PreEventCheck } from "./DesignPanels";
+import EmptyState from "../ui/EmptyState";
+import Pill from "../ui/Pill";
+import StatusChip, { type ChipTone } from "../ui/StatusChip";
+import TopBar from "../ui/TopBar";
 
 interface Props {
   t: TFunction;
@@ -32,6 +36,7 @@ type UploadFlag = "uploadStrips" | "uploadRawPhotos" | "uploadMedia";
 type TextKey = Exclude<keyof EventForm, UploadFlag>;
 
 const STATUS_KEY: Record<EventStatus, TKey> = { draft: "statusDraft", active: "statusActive", closed: "statusClosed" };
+const STATUS_TONE: Record<EventStatus, ChipTone> = { draft: "pending", active: "active", closed: "done" };
 
 function Field({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
   return (
@@ -130,19 +135,23 @@ export default function EventsScreen({ t, onChanged, onOpenStats, onClose }: Pro
       </Field>
     );
     return (
-      <main className="settings">
-        <header className="settings-head">
-          <h1>{editing.id === null ? t("newEvent") : t("editEvent")}</h1>
-          <div className="settings-actions">
-            {status && <span role="status">{status}</span>}
-            <button type="button" className="btn btn-primary" onClick={() => void save()}>
-              {t("settingsSave")}
-            </button>
-            <button type="button" className="btn btn-secondary" onClick={() => setEditing(null)}>
-              {t("formCancel")}
-            </button>
-          </div>
-        </header>
+      <main className="settings op-settings">
+        <TopBar
+          eyebrow={t("eventsTitle")}
+          title={editing.id === null ? t("newEvent") : t("editEvent")}
+          backLabel={t("formCancel")}
+          onBack={() => setEditing(null)}
+          actions={
+            <>
+              {status && <span role="status">{status}</span>}
+              <Pill variant="solid" onClick={() => void save()}>
+                {t("settingsSave")}
+              </Pill>
+              <Pill onClick={() => setEditing(null)}>{t("formCancel")}</Pill>
+            </>
+          }
+        />
+        <div className="op-grid">
         <section>
           <h2>{t("sectionEventData")}</h2>
           {text("name", "eventName")}
@@ -161,7 +170,7 @@ export default function EventsScreen({ t, onChanged, onOpenStats, onClose }: Pro
           </Field>
         </section>
         {editing.id === null ? (
-          <p className="notice">{t("designSaveFirst")}</p>
+          <p className="notice op-wide">{t("designSaveFirst")}</p>
         ) : (
           (() => {
             const current = events.find((e) => e.id === editing.id);
@@ -200,9 +209,9 @@ export default function EventsScreen({ t, onChanged, onOpenStats, onClose }: Pro
         <section>
           <h2>{t("sectionUploads")}</h2>
           {(["uploadStrips", "uploadRawPhotos", "uploadMedia"] as const).map((key) => (
-            <label key={key} className="field field-check">
+            <label key={key} className="check">
               <input type="checkbox" checked={form[key]} onChange={(e) => setEditing({ ...editing, form: { ...form, [key]: e.target.checked } })} />
-              <span className="field-label">{t(key)}</span>
+              {t(key)}
             </label>
           ))}
         </section>
@@ -212,74 +221,79 @@ export default function EventsScreen({ t, onChanged, onOpenStats, onClose }: Pro
           {limited("maxSessions", "maxSessions")}
           {text("hardStop", "hardStop", "datetime-local")}
         </section>
+        </div>
       </main>
     );
   }
 
   return (
-    <main className="settings">
-      <header className="settings-head">
-        <h1>{t("eventsTitle")}</h1>
-        <div className="settings-actions">
-          {status && <span role="status">{status}</span>}
-          <button type="button" className="btn btn-primary" onClick={startNew}>
-            {t("newEvent")}
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={() => setShowApi(!showApi)}>
-            {t("sectionDesignApi")}
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
-            {t("backToSettings")}
-          </button>
+    <main className="settings op-settings">
+      <TopBar
+        eyebrow={t("sectionEventData")}
+        title={t("eventsTitle")}
+        backLabel={t("backToSettings")}
+        onBack={onClose}
+        actions={
+          <>
+            {status && <span role="status">{status}</span>}
+            <Pill variant="solid" onClick={startNew}>
+              {t("newEvent")}
+            </Pill>
+            <Pill onClick={() => setShowApi(!showApi)} aria-expanded={showApi}>
+              {t("sectionDesignApi")}
+            </Pill>
+          </>
+        }
+      />
+      {showApi && (
+        <div className="op-grid">
+          <ApiSettings t={t} />
         </div>
-      </header>
-      {showApi && <ApiSettings t={t} />}
-      <p className="notice">{active ? t("activeEventLine", { name: active.name }) : t("noActiveEvent")}</p>
-      {events.length === 0 && <p>{t("eventsEmpty")}</p>}
-      <ul className="event-list">
+      )}
+      <p className="notice op-active-line">{active ? t("activeEventLine", { name: active.name }) : t("noActiveEvent")}</p>
+      {events.length === 0 && <EmptyState title={t("eventsEmpty")} actionLabel={t("newEvent")} onAction={startNew} />}
+      <ul className="op-events">
         {events.map((e) => (
-          <li key={e.id} className={`event-row status-${e.status}`}>
-            <div className="event-info">
-              <strong>{e.name}</strong>
-              <span className="event-status">{t(STATUS_KEY[e.status])}</span>
+          <li key={e.id} className={`ui-card op-event${e.status === "active" ? " is-active" : ""}`}>
+            <div className="op-event-head">
+              <strong className="ui-display op-event-name">{e.name}</strong>
+              <StatusChip tone={STATUS_TONE[e.status]} label={t(STATUS_KEY[e.status])} />
+            </div>
+            <div className="op-event-meta">
               <span>{[e.clientName, e.startsAt?.replace("T", " ")].filter(Boolean).join(" - ")}</span>
               {e.driveFolderUrl && (
-                <span className="event-drive">
+                <span className="op-event-drive">
                   {t("driveFolder")}: {e.driveFolderUrl}
                 </span>
               )}
             </div>
             <div className="settings-actions">
               {e.status !== "closed" && (
-                <button type="button" className="btn btn-secondary" onClick={() => { setErrors({}); setEditing({ id: e.id, form: eventToForm(e) }); }}>
+                <Pill onClick={() => { setErrors({}); setEditing({ id: e.id, form: eventToForm(e) }); }}>
                   {t("editEvent")}
-                </button>
+                </Pill>
               )}
               {e.status === "draft" && (
-                <button type="button" className="btn btn-primary" onClick={() => void run(() => activateEvent(e.id))}>
+                <Pill variant="solid" onClick={() => void run(() => activateEvent(e.id))}>
                   {t("activateEvent")}
-                </button>
+                </Pill>
               )}
               {e.status === "active" && (
-                <button
-                  type="button"
-                  className="btn btn-primary"
+                <Pill
+                  variant="accent"
                   onClick={() => (confirming === `close:${e.id}` ? void run(() => closeEvent(e.id)) : setConfirming(`close:${e.id}`))}
                 >
                   {confirming === `close:${e.id}` ? t("confirmClose") : t("closeEvent")}
-                </button>
+                </Pill>
               )}
-              <button type="button" className="btn btn-secondary" onClick={() => onOpenStats(e.id)}>
-                {t("eventStats")}
-              </button>
+              <Pill onClick={() => onOpenStats(e.id)}>{t("eventStats")}</Pill>
               {e.status !== "active" && (
-                <button
-                  type="button"
-                  className="btn btn-secondary"
+                <Pill
+                  variant={confirming === `delete:${e.id}` ? "accent" : "plain"}
                   onClick={() => (confirming === `delete:${e.id}` ? void run(() => deleteEvent(e.id)) : setConfirming(`delete:${e.id}`))}
                 >
                   {confirming === `delete:${e.id}` ? t("confirmDelete") : t("deleteEvent")}
-                </button>
+                </Pill>
               )}
             </div>
             {e.status !== "closed" && <PreEventCheck t={t} eventId={e.id} />}

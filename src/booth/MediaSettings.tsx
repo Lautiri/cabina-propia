@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { TFunction } from "../lib/booth/i18n";
+import Pill from "../ui/Pill";
 import { mediaDiagnostics, loadMediaSettings, saveMediaSettings } from "../lib/media/api";
 import {
   DEFAULT_MEDIA_SETTINGS,
@@ -94,9 +95,9 @@ export default function MediaSettingsSection({ t }: { t: TFunction }) {
         <input type="text" value={draft.ffmpegPath} onChange={(e) => set("ffmpegPath", e.target.value)} />
       </Field>
       <div className="actions">
-        <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void diagnose()}>
+        <Pill disabled={busy} onClick={() => void diagnose()}>
           {busy ? t("mediaDiagnosing") : t("mediaDiagnose")}
-        </button>
+        </Pill>
       </div>
       {verdict && (
         <p className={diag?.ok ? "notice" : "notice error"} role="status">
@@ -112,6 +113,7 @@ export default function MediaSettingsSection({ t }: { t: TFunction }) {
           ))}
         </select>
       </Field>
+      <div className="op-fields">
       {NUMBERS.map(([key, label, step]) => (
         <Field key={key} label={t(label)} error={errors[key]}>
           <input
@@ -122,6 +124,7 @@ export default function MediaSettingsSection({ t }: { t: TFunction }) {
           />
         </Field>
       ))}
+      </div>
       <Field label={t("mediaOverlay")}>
         <input type="text" value={draft.overlayPath} onChange={(e) => set("overlayPath", e.target.value)} />
       </Field>
@@ -147,9 +150,9 @@ export default function MediaSettingsSection({ t }: { t: TFunction }) {
         {t("mediaHighQuality")}
       </label>
       <div className="actions">
-        <button type="button" className="btn btn-primary" disabled={Object.keys(errors).length > 0} onClick={() => void save()}>
+        <Pill variant="solid" disabled={Object.keys(errors).length > 0} onClick={() => void save()}>
           {t("settingsSave")}
-        </button>
+        </Pill>
       </div>
       {status && <p className="notice">{status}</p>}
     </section>

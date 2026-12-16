@@ -22,6 +22,9 @@ import { initialGallery, reduceGallery, type GalleryItem } from "../../lib/manua
 import { emptySelection, reduceSelection, selectedList } from "../../lib/manual/selection";
 import { actionForKey, SHORTCUTS, type ConsoleAction } from "../../lib/manual/shortcuts";
 import LivePreview from "../LivePreview";
+import EmptyState from "../../ui/EmptyState";
+import Pill from "../../ui/Pill";
+import TopBar from "../../ui/TopBar";
 import AuditPanel from "./AuditPanel";
 import QrPanel from "./QrPanel";
 import RecomposePanel from "./RecomposePanel";
@@ -280,29 +283,33 @@ export default function ManualConsole({ t, flow, deviceId, onClose }: Props) {
   };
 
   return (
-    <main className="man">
-      <header className="man-head">
-        <h1>{t("manualTitle")}</h1>
-        <span className="man-hints" aria-label={t("manualShortcuts")}>
-          {SHORTCUTS.map((s) => (
-            <kbd key={s.action} title={s.action}>
-              {s.label}
-            </kbd>
-          ))}
-        </span>
-        <button type="button" className="btn btn-secondary" onClick={onClose}>
-          {t("manualBack")}
-        </button>
-      </header>
+    <main className="man op-man">
+      <div className="man-head">
+        <TopBar
+          eyebrow={t("manualGallery")}
+          title={t("manualTitle")}
+          backLabel={t("manualBack")}
+          onBack={onClose}
+          actions={
+            <span className="man-hints" aria-label={t("manualShortcuts")}>
+              {SHORTCUTS.map((s) => (
+                <kbd key={s.action} title={s.action}>
+                  {s.label}
+                </kbd>
+              ))}
+            </span>
+          }
+        />
+      </div>
 
       <section className="man-cam">
         <div className="man-preview">
           <LivePreview deviceId={deviceId} width={flow.cameraWidth} height={flow.cameraHeight} mirror={flow.mirrorPreview} active onStatus={() => undefined} />
           {typeof shooting === "number" && <div className="man-count">{shooting}</div>}
         </div>
-        <button type="button" className="btn btn-primary man-shoot" disabled={shooting !== null || !deviceId} onClick={shoot}>
+        <Pill variant="accent" className="man-shoot" disabled={shooting !== null || !deviceId} onClick={shoot}>
           {shooting === null ? `${t("manualShoot")} (Space)` : t("manualShooting")}
-        </button>
+        </Pill>
         {!deviceId && <p className="notice">{t("manualNoCamera")}</p>}
         <div className="man-fields">
           <label>
@@ -369,26 +376,22 @@ export default function ManualConsole({ t, flow, deviceId, onClose }: Props) {
 
         <div className="man-bar">
           <span>{t("manualSelected", { n: selected.length })}</span>
-          <button type="button" className="btn btn-secondary" onClick={() => dispatchSel({ type: "all", order })}>{t("manualSelectAll")}</button>
-          <button type="button" className="btn btn-secondary" onClick={() => dispatchSel({ type: "clear" })} disabled={selected.length === 0}>{t("manualClear")}</button>
+          <Pill onClick={() => dispatchSel({ type: "all", order })}>{t("manualSelectAll")}</Pill>
+          <Pill onClick={() => dispatchSel({ type: "clear" })} disabled={selected.length === 0}>{t("manualClear")}</Pill>
           {selected.length > 1 && (
             <>
-              <button type="button" className="btn btn-secondary" onClick={() => void run(async () => say(t("manualReuploaded", { n: await bulkReupload(selected) })))}>{t("manualReupload")}</button>
-              <button type="button" className="btn btn-secondary" onClick={() => void run(async () => {
+              <Pill onClick={() => void run(async () => say(t("manualReuploaded", { n: await bulkReupload(selected) })))}>{t("manualReupload")}</Pill>
+              <Pill onClick={() => void run(async () => {
                 const r = await exportSelection(selected);
                 say(t("manualExported", { n: r.copied, dir: r.dir }));
                 await revealItemInDir(r.dir).catch(() => undefined);
-              })}>{t("manualExport")}</button>
+              })}>{t("manualExport")}</Pill>
             </>
           )}
         </div>
 
-        {g.items.length === 0 && !g.loading && !g.error && <p>{t("manualEmpty")}</p>}
-        {g.error && (
-          <p className="api-error" role="alert">
-            {g.error} <button type="button" className="btn btn-secondary" onClick={() => dispatch({ type: "reset" })}>{t("manualRetry")}</button>
-          </p>
-        )}
+        {g.items.length === 0 && !g.loading && !g.error && <EmptyState title={t("manualEmpty")} />}
+        {g.error && <EmptyState tone="error" title={g.error} actionLabel={t("manualRetry")} onAction={() => dispatch({ type: "reset" })} />}
         <div className="man-grid" role="listbox" aria-multiselectable="true">
           {g.items.map((item) => (
             <div
@@ -416,20 +419,20 @@ export default function ManualConsole({ t, flow, deviceId, onClose }: Props) {
       <aside className="man-side">
         <h2>{focus ? `#${focus.id}` : t("manualGallery")}</h2>
         <div className="man-actions">
-          <button type="button" className="btn btn-primary" disabled={targets.length === 0} onClick={() => void doReprint(targets, false)}>{t("manualReprint")} (P)</button>
-          <button type="button" className="btn btn-secondary" disabled={!focus} onClick={() => perform("recompose")}>{t("manualRecompose")} (R)</button>
-          <button type="button" className="btn btn-secondary" disabled={!focus} onClick={() => perform("qr")}>{t("manualQr")} (Q)</button>
-          <button type="button" className="btn btn-secondary" disabled={targets.length === 0} onClick={() => perform("favorite")}>{focus?.favorite ? t("manualUnfavorite") : t("manualFavorite")} (F)</button>
+          <Pill variant="solid" disabled={targets.length === 0} onClick={() => void doReprint(targets, false)}>{t("manualReprint")} (P)</Pill>
+          <Pill disabled={!focus} onClick={() => perform("recompose")}>{t("manualRecompose")} (R)</Pill>
+          <Pill disabled={!focus} onClick={() => perform("qr")}>{t("manualQr")} (Q)</Pill>
+          <Pill disabled={targets.length === 0} onClick={() => perform("favorite")}>{focus?.favorite ? t("manualUnfavorite") : t("manualFavorite")} (F)</Pill>
           {filters.trash ? (
             <>
-              <button type="button" className="btn btn-secondary" disabled={targets.length === 0} onClick={() => void run(async () => { await restore(targets); reload(); })}>{t("manualRestore")}</button>
-              <button type="button" className="btn btn-secondary" disabled={targets.length === 0} onClick={() => setDialog({ type: "hard", ids: targets })}>{t("manualDeleteForever")}</button>
+              <Pill disabled={targets.length === 0} onClick={() => void run(async () => { await restore(targets); reload(); })}>{t("manualRestore")}</Pill>
+              <Pill disabled={targets.length === 0} onClick={() => setDialog({ type: "hard", ids: targets })}>{t("manualDeleteForever")}</Pill>
             </>
           ) : (
-            <button type="button" className="btn btn-secondary" disabled={targets.length === 0} onClick={() => void doDelete(targets)}>{t("manualDelete")} (Del)</button>
+            <Pill disabled={targets.length === 0} onClick={() => void doDelete(targets)}>{t("manualDelete")} (Del)</Pill>
           )}
-          <button type="button" className="btn btn-secondary" disabled={!focus} onClick={() => focus && void navigator.clipboard.writeText(focus.path)}>{t("manualCopyPath")}</button>
-          <button type="button" className="btn btn-secondary" disabled={!focus} onClick={() => focus && void revealItemInDir(focus.path).catch(() => undefined)}>{t("manualOpenFolder")}</button>
+          <Pill disabled={!focus} onClick={() => focus && void navigator.clipboard.writeText(focus.path)}>{t("manualCopyPath")}</Pill>
+          <Pill disabled={!focus} onClick={() => focus && void revealItemInDir(focus.path).catch(() => undefined)}>{t("manualOpenFolder")}</Pill>
         </div>
         <AuditPanel t={t} eventId={flow.eventId} version={auditVersion} />
       </aside>
@@ -437,7 +440,7 @@ export default function ManualConsole({ t, flow, deviceId, onClose }: Props) {
       {undo && (
         <div className="man-toast" role="status">
           {t("manualDeletedToast", { n: undo.ids.length })}
-          <button type="button" className="btn btn-secondary" onClick={doUndo}>{t("manualUndo")} (Ctrl+Z)</button>
+          <Pill onClick={doUndo}>{t("manualUndo")} (Ctrl+Z)</Pill>
         </div>
       )}
 
@@ -451,8 +454,8 @@ export default function ManualConsole({ t, flow, deviceId, onClose }: Props) {
             <h2>{t("manualOverrideTitle")}</h2>
             {!dialog.bulk && <p>{t("manualOverrideBody", { limit: dialog.limit, used: dialog.used })}</p>}
             <div className="settings-actions">
-              <button type="button" className="btn btn-primary" autoFocus onClick={() => { const ids = dialog.ids; setDialog(null); void doReprint(ids, true); }}>{t("manualOverrideYes")}</button>
-              <button type="button" className="btn btn-secondary" onClick={() => setDialog(null)}>{t("manualCancel")}</button>
+              <Pill variant="solid" autoFocus onClick={() => { const ids = dialog.ids; setDialog(null); void doReprint(ids, true); }}>{t("manualOverrideYes")}</Pill>
+              <Pill onClick={() => setDialog(null)}>{t("manualCancel")}</Pill>
             </div>
           </div>
         </div>
@@ -463,8 +466,8 @@ export default function ManualConsole({ t, flow, deviceId, onClose }: Props) {
             <h2>{t("manualDeleteForever")}</h2>
             <p>{t("manualHardBody", { n: dialog.ids.length })}</p>
             <div className="settings-actions">
-              <button type="button" className="btn btn-primary" onClick={() => { const ids = dialog.ids; setDialog(null); void run(async () => { await hardDelete(ids); reload(); }); }}>{t("manualConfirm")}</button>
-              <button type="button" className="btn btn-secondary" autoFocus onClick={() => setDialog(null)}>{t("manualCancel")}</button>
+              <Pill variant="solid" onClick={() => { const ids = dialog.ids; setDialog(null); void run(async () => { await hardDelete(ids); reload(); }); }}>{t("manualConfirm")}</Pill>
+              <Pill autoFocus onClick={() => setDialog(null)}>{t("manualCancel")}</Pill>
             </div>
           </div>
         </div>

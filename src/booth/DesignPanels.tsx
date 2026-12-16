@@ -28,6 +28,8 @@ import {
   type GenerateForm,
   type Progress,
 } from "../lib/booth/design";
+import Pill from "../ui/Pill";
+import StatusChip from "../ui/StatusChip";
 import type { EventRecord } from "../lib/booth/events";
 
 type Msg = { ok: boolean; text: string } | null;
@@ -100,14 +102,14 @@ export function ApiSettings({ t }: { t: TFunction }) {
         <span className="notice">{cfg?.hasKey ? t("apiKeyStored") : t("apiKeyMissing")}</span>
       </label>
       <div className="settings-actions">
-        <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void save()}>
+        <Pill disabled={busy} onClick={() => void save()}>
           {t("apiSave")}
-        </button>
-        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void test()}>
+        </Pill>
+        <Pill variant="solid" disabled={busy} onClick={() => void test()}>
           {busy ? t("apiTesting") : t("apiTest")}
-        </button>
+        </Pill>
         {msg && (
-          <span role="status" className={msg.ok ? "api-ok" : "api-error"}>
+          <span role="status" className={msg.ok ? "op-ok-text" : "op-error-text"}>
             {msg.text}
           </span>
         )}
@@ -125,7 +127,7 @@ function Thumb({ id }: { id: string }) {
       alive = false;
     };
   }, [id]);
-  return src ? <img className="design-thumb" src={src} alt="" /> : <div className="design-thumb design-thumb-empty" aria-hidden="true" />;
+  return src ? <img className="op-thumb" src={src} alt="" /> : <div className="op-thumb op-thumb-empty" aria-hidden="true" />;
 }
 
 interface PickerProps {
@@ -224,21 +226,21 @@ export function DesignPicker({ t, event, onAssigned }: PickerProps) {
     <section className="design-picker">
       <h2>{t("designSection")}</h2>
       <p className="notice">{event.designRemoteId ? t("designAssigned", { name: items.find((i) => i.id === event.designRemoteId)?.name ?? event.designRemoteId }) : t("designNone")}</p>
-      {offline && <p className="badge badge-offline" role="status">{t("designOfflineBadge")}</p>}
+      {offline && <p role="status"><StatusChip tone="pending" label={t("designOfflineBadge")} /></p>}
       <div className="settings-actions">
-        <button type="button" className="btn btn-secondary" disabled={loading || generating} onClick={() => void load()}>
+        <Pill disabled={loading || generating} onClick={() => void load()}>
           {t("designRefresh")}
-        </button>
-        <button type="button" className="btn btn-secondary" disabled={generating} onClick={() => setShowForm(!showForm)}>
+        </Pill>
+        <Pill disabled={generating} onClick={() => setShowForm(!showForm)}>
           {t("designGenerateOpen")}
-        </button>
+        </Pill>
         {event.designRemoteId && (
-          <button type="button" className="btn btn-secondary" onClick={() => void assign(null)}>
+          <Pill onClick={() => void assign(null)}>
             {t("designClear")}
-          </button>
+          </Pill>
         )}
         {msg && (
-          <span role="status" className={msg.ok ? "api-ok" : "api-error"}>
+          <span role="status" className={msg.ok ? "op-ok-text" : "op-error-text"}>
             {msg.text}
           </span>
         )}
@@ -262,13 +264,13 @@ export function DesignPicker({ t, event, onAssigned }: PickerProps) {
             </select>
           </label>
           <div className="settings-actions">
-            <button type="button" className="btn btn-primary" disabled={generating} onClick={() => void generate()}>
+            <Pill variant="solid" disabled={generating} onClick={() => void generate()}>
               {t("designGenerate")}
-            </button>
+            </Pill>
             {generating && (
-              <button type="button" className="btn btn-secondary" onClick={() => void cancelGeneration()}>
+              <Pill onClick={() => void cancelGeneration()}>
                 {t("designCancelGeneration")}
-              </button>
+              </Pill>
             )}
             {generating && <span role="status">{progressText}</span>}
           </div>
@@ -276,18 +278,18 @@ export function DesignPicker({ t, event, onAssigned }: PickerProps) {
       )}
       {loading && <p>{t("designLoading")}</p>}
       {!loading && items.length === 0 && <p>{t("designGalleryEmpty")}</p>}
-      <ul className="design-gallery">
+      <ul className="op-gallery">
         {items.map((d) => (
-          <li key={d.id} className={`design-card${d.id === event.designRemoteId ? " assigned" : ""}`}>
+          <li key={d.id} className={`op-design${d.id === event.designRemoteId ? " is-assigned" : ""}`}>
             <Thumb id={d.id} />
             <strong>{d.name}</strong>
             <span>{[d.theme, d.date].filter(Boolean).join(" - ")}</span>
-            {d.id === event.designRemoteId && <span className="badge">{t("designAssignedBadge")}</span>}
-            {d.cached && <span className="badge badge-cached">{t("designCached")}</span>}
-            {d.stale && <span className="badge badge-stale">{t("designStale")}</span>}
-            <button type="button" className="btn btn-primary" disabled={d.id === event.designRemoteId && !d.stale} onClick={() => void assign(d.id)}>
+            {d.id === event.designRemoteId && <StatusChip tone="done" label={t("designAssignedBadge")} />}
+            {d.cached && <StatusChip tone="neutral" label={t("designCached")} />}
+            {d.stale && <StatusChip tone="pending" label={t("designStale")} />}
+            <Pill variant="solid" disabled={d.id === event.designRemoteId && !d.stale} onClick={() => void assign(d.id)}>
               {t("designAssign")}
-            </button>
+            </Pill>
           </li>
         ))}
       </ul>
@@ -315,19 +317,20 @@ export function PreEventCheck({ t, eventId }: { t: TFunction; eventId: number })
 
   return (
     <div className="pre-check">
-      <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void run()}>
+      <Pill disabled={busy} onClick={() => void run()}>
         {busy ? t("checkRunning") : t("checkRun")}
-      </button>
-      {error && <span role="status" className="api-error">{error}</span>}
+      </Pill>
+      {error && <span role="status" className="op-error-text">{error}</span>}
       {list && (
         <div role="status">
-          <p className={list.ready ? "api-ok" : "api-error"}>{list.ready ? t("checkReady") : t("checkNotReady")}</p>
-          <ul className="check-list">
+          <p className={list.ready ? "op-ok-text" : "op-error-text"}>{list.ready ? t("checkReady") : t("checkNotReady")}</p>
+          <ul className="op-checks">
             {list.items.map((i) => {
               const params = i.id === "disk" && i.detail ? { gb: formatGb(Number(i.detail)) } : undefined;
               return (
-                <li key={i.id} className={`check-${i.level}`}>
-                  <strong>{t(CHECK_LABEL_KEYS[i.id])}</strong>: {t(checkReasonKey(i), params)}
+                <li key={i.id}>
+                  <StatusChip tone={i.level === "ok" ? "done" : i.level === "warn" ? "pending" : "error"} label={t(CHECK_LABEL_KEYS[i.id])} />
+                  <span>{t(checkReasonKey(i), params)}</span>
                 </li>
               );
             })}

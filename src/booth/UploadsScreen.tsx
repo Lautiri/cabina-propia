@@ -13,8 +13,14 @@ import {
   retryUploadsNow,
   stateKey,
   subscribeUploads,
+  type UploadJob,
   type UploadsView,
 } from "../lib/booth/uploads";
+import DataTable from "../ui/DataTable";
+import EmptyState from "../ui/EmptyState";
+import Pill from "../ui/Pill";
+import StatusChip, { type ChipTone } from "../ui/StatusChip";
+import TopBar from "../ui/TopBar";
 
 interface Props {
   t: TFunction;
@@ -23,10 +29,20 @@ interface Props {
 
 const KIND_KEY: Record<string, TKey> = { strip: "uploadKindStrip", photo: "uploadKindPhoto", video: "uploadKindVideo", gif: "uploadKindGif" };
 
+const STATE_TONE: Record<UploadJob["state"], ChipTone> = {
+  queued: "pending",
+  uploading: "active",
+  completing: "active",
+  done: "done",
+  failed: "error",
+  cancelled: "neutral",
+};
+
 /** Operator view of the Drive upload queue: live state, progress, retry and cancel. No polling: events are pushed. */
 export default function UploadsScreen({ t, onClose }: Props) {
   const [view, setView] = useState<UploadsView>(emptyView);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     // Subscribe first so nothing is missed between the snapshot and the first push.
@@ -39,7 +55,7 @@ export default function UploadsScreen({ t, onClose }: Props) {
           jobs: [...new Map([...jobs, ...v.jobs].map((j) => [j.id, j])).values()].sort((a, b) => b.id - a.id),
         })),
       (e) => setError(String(e)),
-    );
+    ).finally(() => setLoaded(true));
     return off;
   }, []);
 
@@ -52,56 +68,59 @@ export default function UploadsScreen({ t, onClose }: Props) {
     }
   }, []);
 
+  const rows = view.jobs.map((j) => ({
+    key: j.id,
+    cells: [
+      <div key="f" className="op-file">
+        <strong>{j.fileName}</strong>
+        {j.lastError && j.state !== "done" && <span className="op-file-error">{j.lastError}</span>}
+      </div>,
+      t(KIND_KEY[j.kind] ?? "uploadKindPhoto"),
+      <div key="s" className="op-state">
+        <StatusChip tone={STATE_TONE[j.state]} label={`${t(stateKey(j.state))}${j.state === "uploading" ? ` ${progressPct(j)}%` : ""}`} />
+        {(j.state === "uploading" || j.state === "completing") && (
+          <div className="op-bar" role="progressbar" aria-label={j.fileName} aria-valuenow={progressPct(j)} aria-valuemin={0} aria-valuemax={100}>
+            <span style={{ transform: `scaleX(${progressPct(j) / 100})` }} />
+          </div>
+        )}
+      </div>,
+      <div key="a" className="settings-actions">
+        {canRetry(j) && <Pill onClick={() => void act(() => retryUpload(j.id))}>{t("uploadRetry")}</Pill>}
+        {canCancel(j) && <Pill onClick={() => void act(() => cancelUpload(j.id))}>{t("uploadCancel")}</Pill>}
+      </div>,
+    ],
+  }));
+
   return (
-    <main className="settings">
-      <header className="settings-head">
-        <h1>
-          {t("uploadsTitle")}
-          {view.counts.pending > 0 && <span className="badge badge-count">{t("uploadsPending", { n: view.counts.pending })}</span>}
-        </h1>
-        <div className="settings-actions">
-          {error && <span role="alert">{error}</span>}
-          <button type="button" className="btn btn-secondary" onClick={() => void act(retryUploadsNow)}>
-            {t("uploadsRetryNow")}
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
-            {t("settingsClose")}
-          </button>
-        </div>
-      </header>
+    <main className="settings op-settings">
+      <TopBar
+        eyebrow={view.counts.pending > 0 ? t("uploadsPending", { n: view.counts.pending }) : undefined}
+        title={t("uploadsTitle")}
+        backLabel={t("settingsClose")}
+        onBack={onClose}
+        actions={
+          <>
+            {error && <span role="alert" className="op-error-text">{error}</span>}
+            <Pill variant="solid" onClick={() => void act(retryUploadsNow)}>
+              {t("uploadsRetryNow")}
+            </Pill>
+          </>
+        }
+      />
       {!view.online && <p className="notice">{t("uploadsOffline")}</p>}
-      {view.jobs.length === 0 && <p>{t("uploadsEmpty")}</p>}
-      <ul className="upload-list">
-        {view.jobs.map((j) => (
-          <li key={j.id} className="upload-row">
-            <div className="event-info">
-              <strong>{j.fileName}</strong>
-              <span>
-                {t(KIND_KEY[j.kind] ?? "uploadKindPhoto")} - {t(stateKey(j.state))}
-                {j.state === "uploading" ? ` ${progressPct(j)}%` : ""}
-              </span>
-              {j.lastError && j.state !== "done" && <span className="api-error">{j.lastError}</span>}
-            </div>
-            <div className="settings-actions">
-              {canRetry(j) && (
-                <button type="button" className="btn btn-secondary" onClick={() => void act(() => retryUpload(j.id))}>
-                  {t("uploadRetry")}
-                </button>
-              )}
-              {canCancel(j) && (
-                <button type="button" className="btn btn-secondary" onClick={() => void act(() => cancelUpload(j.id))}>
-                  {t("uploadCancel")}
-                </button>
-              )}
-            </div>
-            {(j.state === "uploading" || j.state === "completing") && (
-              <div className="upload-bar" role="progressbar" aria-valuenow={progressPct(j)} aria-valuemin={0} aria-valuemax={100}>
-                <span style={{ width: `${progressPct(j)}%` }} />
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
+      {view.jobs.length === 0 && (loaded ? <EmptyState title={t("uploadsEmpty")} /> : <EmptyState tone="loading" title={t("manualLoading")} />)}
+      {view.jobs.length > 0 && (
+        <DataTable
+          caption={t("uploadsTitle")}
+          columns={[
+            { key: "file", header: t("uploadColFile") },
+            { key: "kind", header: t("uploadColKind") },
+            { key: "state", header: t("uploadColState") },
+            { key: "actions", header: "" },
+          ]}
+          rows={rows}
+        />
+      )}
     </main>
   );
 }

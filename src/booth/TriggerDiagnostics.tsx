@@ -4,6 +4,9 @@ import type { BoothSettings } from "../lib/booth/settings";
 import { initialDiag, reduceDiag } from "../lib/mirror/diagnostics";
 import { setTriggerDiagnostics, shouldForwardKey, startTriggers, triggerKey } from "../lib/mirror/triggers";
 import LivePreview from "./LivePreview";
+import EmptyState from "../ui/EmptyState";
+import StatusChip from "../ui/StatusChip";
+import TopBar from "../ui/TopBar";
 
 interface Props {
   t: TFunction;
@@ -47,15 +50,9 @@ export default function TriggerDiagnostics({ t, settings, deviceId, onClose }: P
   const roi = m.presenceRoi;
   const sourceName = (s: string) => (s === "keyboard" ? t("triggerKeyboard") : s === "serial" ? t("triggerSerial") : t("triggerPresence"));
   return (
-    <main className="settings">
-      <header className="settings-head">
-        <h1>{t("diagTitle")}</h1>
-        <div className="settings-actions">
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
-            {t("settingsClose")}
-          </button>
-        </div>
-      </header>
+    <main className="settings op-settings">
+      <TopBar eyebrow={t("diagEvents")} title={t("diagTitle")} backLabel={t("settingsClose")} onBack={onClose} />
+      <div className="op-grid">
       <section>
         <p className="notice">{t("diagKeyHint")}</p>
         {m.sources.includes("presence") && (
@@ -74,8 +71,9 @@ export default function TriggerDiagnostics({ t, settings, deviceId, onClose }: P
                 style={{ left: `${roi.x * 100}%`, top: `${roi.y * 100}%`, width: `${roi.w * 100}%`, height: `${roi.h * 100}%` }}
               />
             </div>
-            <p>
-              {t("diagScore")}: {Math.round(diag.score * 100)}% - {diag.present ? t("diagPresent") : t("diagAbsent")}
+            <p className="op-score-line">
+              {t("diagScore")}: <strong>{Math.round(diag.score * 100)}%</strong>{" "}
+              <StatusChip tone={diag.present ? "done" : "neutral"} label={diag.present ? t("diagPresent") : t("diagAbsent")} />
             </p>
             <div className="diag-score" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(diag.score * 100)}>
               <div className="diag-score-fill" style={{ transform: `scaleX(${diag.score})` }} />
@@ -83,13 +81,15 @@ export default function TriggerDiagnostics({ t, settings, deviceId, onClose }: P
           </>
         )}
         {m.sources.includes("serial") && diag.serialConnected !== null && (
-          <p role="status">{diag.serialConnected ? t("diagLinkUp") : t("diagLinkDown")}</p>
+          <p role="status">
+            <StatusChip tone={diag.serialConnected ? "done" : "error"} label={diag.serialConnected ? t("diagLinkUp") : t("diagLinkDown")} />
+          </p>
         )}
       </section>
       <section>
         <h2>{t("diagEvents")}</h2>
         {diag.log.length === 0 ? (
-          <p className="notice">{t("diagNoEvents")}</p>
+          <EmptyState title={t("diagNoEvents")} />
         ) : (
           <ul className="diag-log">
             {diag.log.map((e) => (
@@ -101,6 +101,7 @@ export default function TriggerDiagnostics({ t, settings, deviceId, onClose }: P
           </ul>
         )}
       </section>
+      </div>
     </main>
   );
 }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import Pill from "../../ui/Pill";
 import type { TFunction } from "../../lib/booth/i18n";
 import type { ShareStatusDto } from "../../lib/booth/shareQr";
 import { subscribeUploads } from "../../lib/booth/uploads";
@@ -34,11 +35,11 @@ export default function QrPanel({ t, compositionId, onClose }: Props) {
           <p>{failed || error ? t("manualQrOffline") : t("manualQrPending")}</p>
         )}
         {status?.shareUrl && <p className="man-path">{status.shareUrl}</p>}
-        {error && <p className="api-error">{error}</p>}
+        {error && <p className="op-error-text">{error}</p>}
         <div className="settings-actions">
-          <button type="button" className="btn btn-secondary" onClick={onClose} autoFocus>
+          <Pill onClick={onClose} autoFocus>
             {t("manualBack")}
-          </button>
+          </Pill>
         </div>
       </div>
     </div>

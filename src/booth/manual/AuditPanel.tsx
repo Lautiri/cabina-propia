@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import Pill from "../../ui/Pill";
 import type { TFunction, TKey } from "../../lib/booth/i18n";
 import { listActions, type ActionRow } from "../../lib/manual/api";
 
@@ -44,7 +45,7 @@ export default function AuditPanel({ t, eventId, version }: Props) {
   return (
     <section className="man-audit">
       <h2>{t("manualAudit")}</h2>
-      {rows.length === 0 && <p>{t("manualAuditEmpty")}</p>}
+      {rows.length === 0 && <p className="man-path">{t("manualAuditEmpty")}</p>}
       <ul>
         {rows.map((r) => (
           <li key={r.id}>
@@ -54,9 +55,9 @@ export default function AuditPanel({ t, eventId, version }: Props) {
         ))}
       </ul>
       {more && (
-        <button type="button" className="btn btn-secondary" onClick={loadMore}>
+        <Pill onClick={loadMore}>
           {t("manualAuditMore")}
-        </button>
+        </Pill>
       )}
     </section>
   );

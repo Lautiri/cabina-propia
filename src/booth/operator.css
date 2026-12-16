@@ -250,7 +250,7 @@
   accent-color: var(--ink);
 }
 .op-settings .btn {
-  min-height: 40px;
+  min-height: 44px;
   min-width: 0;
   padding: 10px 18px;
   flex-direction: row;
@@ -292,12 +292,6 @@
 .op-settings .check-ok { color: #2f6b3d; }
 .op-settings .check-warn { color: #8a5a00; }
 .op-settings .check-fail { color: #a8281a; }
-.op-settings .stat-card,
-.op-settings .design-card {
-  background: var(--field);
-  border: 1px solid var(--line);
-  color: var(--ink);
-}
 .op-settings .badge {
   background: var(--line);
   color: var(--ink);
@@ -329,4 +323,291 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+/* ---- Slice C: events, stats, uploads, media/mirror panels, diagnostics, design panels ---- */
+.op-settings > section,
+.op-settings > .notice,
+.op-settings > .ui-empty,
+.op-settings > .ui-table-wrap,
+.op-settings > .op-events,
+.op-settings > .op-stats,
+.op-settings > .op-scope {
+  margin-top: 16px;
+}
+.op-settings .op-grid > .design-picker,
+.op-settings .op-grid > .design-api {
+  grid-column: 1 / -1;
+}
+.op-settings .op-grid > .notice.op-wide {
+  grid-column: 1 / -1;
+}
+.op-settings textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  font: 400 12px/1.5 ui-monospace, Consolas, monospace;
+  color: var(--ink);
+  background: var(--field);
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-field);
+}
+.op-settings textarea:focus-visible {
+  outline: 2px solid var(--coral);
+  outline-offset: 1px;
+}
+.op-settings .op-active-line {
+  display: inline-block;
+}
+.op-ok-text,
+.op-error-text {
+  font-weight: 600;
+  font-size: 13px;
+}
+.op-ok-text { color: #2f6b3d; }
+.op-error-text { color: #a8281a; }
+
+/* Events */
+.op-events {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.op-event.is-active {
+  border: 2px solid var(--coral-ink);
+}
+.op-event-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.op-event-name {
+  font-size: 22px;
+  line-height: 1.15;
+  font-weight: 400;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.op-event-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.op-event-drive {
+  font-size: 12px;
+  word-break: break-all;
+}
+.op-event .pre-check {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+/* Stats */
+.op-scope {
+  max-width: 360px;
+}
+.op-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 14px;
+}
+.op-chart {
+  width: 100%;
+  max-height: 280px;
+}
+.op-chart .grid { stroke: var(--line); stroke-width: 1; }
+.op-chart .bar { fill: var(--coral); }
+.op-chart .bar-count { font: 700 12px var(--font-text); fill: var(--ink); }
+.op-chart .bar-hour { font: 600 12px var(--font-text); fill: var(--muted); }
+.op-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Uploads */
+.op-file {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.op-file-error {
+  color: #a8281a;
+  font-size: 12px;
+}
+.op-state {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  min-width: 140px;
+}
+.op-bar {
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.op-bar > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--coral);
+  transform-origin: left center;
+  transition: transform 0.3s ease;
+}
+.op-settings .ui-table .settings-actions {
+  flex-wrap: nowrap;
+}
+
+/* Media + mirror panels */
+.op-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+}
+.op-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.op-settings .roi-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.op-settings .roi-row .field-label {
+  font-size: 12px;
+}
+.op-settings .step-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.op-settings .step-list li:nth-child(even) {
+  background: var(--field);
+  border-radius: 8px;
+}
+.op-settings h3.ui-eyebrow {
+  margin: 8px 0 0;
+}
+
+/* Design panels */
+.op-gallery {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 12px;
+}
+.op-design {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px;
+  background: var(--field);
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+}
+.op-design.is-assigned {
+  border-color: var(--coral-ink);
+}
+.op-thumb {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  object-fit: contain;
+  border-radius: 10px;
+  background: var(--line);
+}
+.op-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.op-checks li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.op-settings .design-generate {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+/* Trigger diagnostics */
+.op-settings .diag-preview {
+  position: relative;
+  width: min(100%, 36rem);
+  aspect-ratio: 16 / 9;
+  background: var(--stage-grad);
+  border-radius: var(--radius-stage);
+  overflow: hidden;
+}
+.op-settings .diag-roi {
+  position: absolute;
+  border: 2px dashed var(--coral);
+  box-sizing: border-box;
+  pointer-events: none;
+}
+.op-settings .diag-score {
+  position: relative;
+  height: 14px;
+  background: var(--line);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.op-settings .diag-score-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--coral);
+  transform-origin: left center;
+  will-change: transform;
+}
+.op-settings .diag-log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.op-settings .diag-log li {
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.op-settings .diag-log li:nth-child(even) {
+  background: var(--field);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .op-bar > span {
+    transition: none;
+  }
 }
