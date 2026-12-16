@@ -8,6 +8,9 @@ import { listPrinters, type PrinterInfo } from "../lib/printing";
 import { validateMirror, type AppMode } from "../lib/mirror/settings";
 import MediaSettingsSection from "./MediaSettings";
 import MirrorSettingsSection from "./MirrorSettings";
+import Pill from "../ui/Pill";
+import Stepper from "../ui/Stepper";
+import TopBar from "../ui/TopBar";
 
 interface Props {
   initial: BoothSettings;
@@ -69,6 +72,12 @@ export default function SettingsScreen({ initial, onSaved, onOpenEvents, onOpenS
     <input type="number" step={step} value={Number.isNaN(draft[key] as number) ? "" : String(draft[key])} onChange={num(key)} />
   );
   const err = (k: keyof BoothSettings) => errors[k];
+  const stepper = (key: "countdownSeconds" | "delayBetweenShotsMs" | "inactivityTimeoutSeconds", label: string, min: number, max: number, step = 1) => (
+    <div className={`op-stepper${err(key) ? " invalid" : ""}`}>
+      <Stepper label={label} value={draft[key]} min={min} max={max} step={step} onChange={(v) => set(key, v)} />
+      {err(key) && <span className="field-error">{err(key)}</span>}
+    </div>
+  );
 
   async function save() {
     setStatus(null);
@@ -117,32 +126,34 @@ export default function SettingsScreen({ initial, onSaved, onOpenEvents, onOpenS
   const res = `${draft.cameraWidth}x${draft.cameraHeight}`;
 
   return (
-    <main className="settings">
-      <header className="settings-head">
-        <h1>{t("settingsTitle")}</h1>
-        <div className="settings-actions">
-          {status && <span role="status">{status}</span>}
-          <button type="button" className="btn btn-primary" onClick={() => void save()}>
-            {t("settingsSave")}
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={onOpenEvents}>
-            {t("openEvents")}
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={onOpenStats}>
-            {t("openStats")}
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={onOpenUploads}>
-            {t("uploadsTitle")}
-            {pendingUploads > 0 && <span className="badge badge-count">{pendingUploads}</span>}
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={onSwitchMode}>
-            {t("switchMode")}
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
-            {t("settingsClose")}
-          </button>
-        </div>
-      </header>
+    <main className="settings op-settings">
+      <div className="settings-head">
+        <TopBar
+          title={t("settingsTitle")}
+          backLabel={t("settingsClose")}
+          onBack={onClose}
+          actions={
+            <>
+              {status && <span role="status">{status}</span>}
+              <Pill variant="solid" onClick={() => void save()}>
+                {t("settingsSave")}
+              </Pill>
+              <Pill onClick={onOpenEvents}>{t("openEvents")}</Pill>
+              <Pill onClick={onOpenStats}>{t("openStats")}</Pill>
+              <Pill onClick={onOpenUploads}>
+                {t("uploadsTitle")}
+                {pendingUploads > 0 && <span className="badge badge-count">{pendingUploads}</span>}
+              </Pill>
+              <Pill onClick={onSwitchMode}>{t("switchMode")}</Pill>
+              <Pill variant="solid" onClick={onClose}>
+                {t("settingsClose")}
+              </Pill>
+            </>
+          }
+        />
+      </div>
+
+      <div className="op-grid">
 
       <section>
         <h2>{t("modeLabel")}</h2>
@@ -194,11 +205,11 @@ export default function SettingsScreen({ initial, onSaved, onOpenEvents, onOpenS
 
       <section>
         <h2>{t("sectionSession")}</h2>
-        <Field label={t("countdownSeconds")} error={err("countdownSeconds")}>{numInput("countdownSeconds")}</Field>
+        {stepper("countdownSeconds", t("countdownSeconds"), 1, 10)}
         <Field label={t("shotsPerSession")} error={err("shotsPerSession")}>{numInput("shotsPerSession")}</Field>
-        <Field label={t("delayBetweenShots")} error={err("delayBetweenShotsMs")}>{numInput("delayBetweenShotsMs", 100)}</Field>
+        {stepper("delayBetweenShotsMs", t("delayBetweenShots"), 0, 10000, 100)}
         <Field label={t("maxRetakes")} error={err("maxRetakes")}>{numInput("maxRetakes")}</Field>
-        <Field label={t("inactivityTimeout")} error={err("inactivityTimeoutSeconds")}>{numInput("inactivityTimeoutSeconds")}</Field>
+        {stepper("inactivityTimeoutSeconds", t("inactivityTimeout"), 10, 600, 10)}
         <label className="check">
           <input type="checkbox" checked={draft.flash} onChange={(e) => set("flash", e.target.checked)} />
           {t("flash")}
@@ -242,9 +253,7 @@ export default function SettingsScreen({ initial, onSaved, onOpenEvents, onOpenS
         <Field label={t("overscan")} error={err("overscanPct")}>{numInput("overscanPct", 0.1)}</Field>
         <Field label={t("offsetX")} error={err("offsetXPct")}>{numInput("offsetXPct", 0.1)}</Field>
         <Field label={t("offsetY")} error={err("offsetYPct")}>{numInput("offsetYPct", 0.1)}</Field>
-        <button type="button" className="btn btn-secondary" onClick={() => void testPrint()}>
-          {t("testPrint")}
-        </button>
+        <Pill onClick={() => void testPrint()}>{t("testPrint")}</Pill>
       </section>
 
       <section>
@@ -265,6 +274,7 @@ export default function SettingsScreen({ initial, onSaved, onOpenEvents, onOpenS
 
       <MediaSettingsSection t={t} />
 
+      <div className="op-wide">
       <MirrorSettingsSection
         t={t}
         value={draft.mirror}
@@ -272,6 +282,7 @@ export default function SettingsScreen({ initial, onSaved, onOpenEvents, onOpenS
         errors={mirrorErrors}
         onOpenDiagnostics={onOpenDiagnostics}
       />
+      </div>
 
       <section>
         <h2>{t("sectionSecurity")}</h2>
@@ -286,6 +297,7 @@ export default function SettingsScreen({ initial, onSaved, onOpenEvents, onOpenS
           {t("changePin")}
         </button>
       </section>
+      </div>
     </main>
   );
 }
