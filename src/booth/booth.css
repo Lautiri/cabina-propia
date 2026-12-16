@@ -40,14 +40,6 @@ body,
   background: #000;
 }
 
-.spinner {
-  width: calc(var(--u) * 16);
-  height: calc(var(--u) * 16);
-  border-radius: 50%;
-  border: calc(var(--u) * 1.6) solid rgba(255, 255, 255, 0.2);
-  border-top-color: var(--accent);
-  animation: spin 0.9s linear infinite;
-}
 .sr-only {
   position: absolute;
   width: 1px;

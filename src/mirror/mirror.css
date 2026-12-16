@@ -1,12 +1,17 @@
-/* Portrait-first (1080x1920) mirror styling. Everything is sized in vmin/vh and animated with
-   transform and opacity only, so it stays on the GPU compositor. */
+/* Magic mirror (1080x1920 monitor behind two-way glass, no touch). Physics: pure black reads as mirror,
+   only bright elements show. So: #000 everywhere, paper-white type, coral glow, no paper/grey panels.
+   Sizes use vh/vw (portrait first); instructions are >= 40px at 1080x1920. Only transform and opacity animate.
+   Needs ../ui/tokens.css. */
 .mirror {
+  --m-paper: var(--paper, #f5f2e9);
+  --m-coral: var(--accent, var(--coral, #e2543c));
+  --m-glow: 0 0 2.4vh color-mix(in srgb, var(--m-coral) 70%, transparent);
   position: fixed;
   inset: 0;
   background: #000;
   overflow: hidden;
-  color: #fff;
-  font-family: Inter, "Segoe UI", system-ui, sans-serif;
+  color: var(--m-paper);
+  font-family: var(--font-text, Inter, "Segoe UI", system-ui, sans-serif);
   cursor: none;
 }
 
@@ -31,72 +36,147 @@
   padding: 6vh 6vw;
   box-sizing: border-box;
   text-align: center;
-  text-shadow: 0 0.4vh 3vh rgba(0, 0, 0, 0.7);
+  background: transparent;
+  text-shadow: 0 0 3vh rgba(0, 0, 0, 0.9), 0 0.3vh 1vh rgba(0, 0, 0, 0.8);
 }
 
-.mirror-attract {
-  justify-content: flex-end;
-  padding-bottom: 14vh;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.65), transparent 45%);
-}
-
+/* Display type for headlines. */
 .mirror-title {
-  font-size: clamp(48px, 9vw, 150px);
-  font-weight: 800;
+  font-family: var(--font-display, "Archivo Black", Inter, system-ui, sans-serif);
+  font-weight: 400;
+  font-size: clamp(56px, 9vw, 150px);
   line-height: 1.05;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.5px;
+  color: var(--m-paper);
+  max-width: 94%;
 }
 .mirror-pose {
-  font-size: clamp(44px, 8vw, 130px);
-  color: var(--accent, #ff4f7b);
+  color: var(--m-coral);
+  font-size: clamp(52px, 8vw, 130px);
+  text-shadow: var(--m-glow), 0 0 3vh rgba(0, 0, 0, 0.9);
 }
+/* Thin, elegant instructions; still >= 40px and light enough to read through the glass at 1-2 m. */
 .mirror-hint {
-  font-size: clamp(24px, 3.6vw, 60px);
-  font-weight: 500;
-  opacity: 0.92;
+  font-weight: 300;
+  font-size: clamp(40px, 4.2vw, 68px);
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  color: var(--m-paper);
+  max-width: 90%;
+}
+.mirror-chip {
+  font-weight: 600;
+  font-size: clamp(40px, 3.8vw, 60px);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 0.2em 0.9em;
+  border: 0.25vh solid var(--m-coral);
+  border-radius: 999px;
+  color: var(--m-paper);
+  box-shadow: var(--m-glow);
 }
 
+/* Countdown: the giant numeral is the hero. */
 .mirror-count {
-  font-size: min(48vw, 34vh);
-  font-weight: 900;
+  font-family: var(--font-display, "Archivo Black", Inter, system-ui, sans-serif);
+  font-size: min(52vw, 36vh);
+  font-weight: 400;
   line-height: 1;
-  color: #fff;
+  color: var(--m-paper);
+  text-shadow: 0 0 4vh color-mix(in srgb, var(--m-coral) 80%, transparent), 0 0 1vh rgba(0, 0, 0, 0.9);
   animation: mirror-count 1s ease-out both;
   will-change: transform, opacity;
 }
 
+/* ---- Idle: invitation with a slow light sweep and a pulse ---- */
+.mirror-attract {
+  justify-content: flex-end;
+  padding-bottom: 14vh;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.8), transparent 55%);
+}
+.mirror-attract .mirror-title {
+  color: var(--m-paper);
+  text-shadow: var(--m-glow), 0 0 3vh rgba(0, 0, 0, 0.9);
+}
 .mirror-pulse {
-  animation: mirror-float 2.4s ease-in-out infinite;
+  animation: mirror-float 2.8s ease-in-out infinite;
   will-change: transform, opacity;
 }
+.mirror-sweep {
+  position: absolute;
+  top: -10vh;
+  bottom: -10vh;
+  left: 0;
+  width: 30vw;
+  background: linear-gradient(to right, transparent, color-mix(in srgb, var(--m-coral) 45%, transparent), transparent);
+  filter: blur(2vh);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-40vw) skewX(-12deg);
+  animation: mirror-sweep 6s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
 .mirror-pop {
   animation: mirror-pop 0.5s cubic-bezier(0.2, 1.3, 0.4, 1) both;
   will-change: transform, opacity;
 }
 
+/* ---- Capture flash: a bright frame around the edge, never a full-screen white blast ---- */
 .mirror-flash {
   position: absolute;
   inset: 0;
-  background: #fff;
   pointer-events: none;
+  box-shadow: inset 0 0 0 2.2vh var(--m-paper), inset 0 0 12vh 3vh color-mix(in srgb, var(--m-coral) 70%, transparent);
   animation: mirror-flash 0.5s ease-out forwards;
   will-change: opacity;
 }
 
+/* ---- Recording / processing / composing ---- */
+.mirror-recording {
+  justify-content: flex-end;
+  padding-bottom: 8vh;
+  pointer-events: none;
+}
+.mirror .g-ring {
+  color: var(--m-paper);
+  width: min(46vw, 28vh);
+  filter: drop-shadow(0 0 2vh color-mix(in srgb, var(--m-coral) 60%, transparent));
+}
+.mirror .g-ring-bar {
+  stroke: var(--m-coral);
+}
+.mirror .g-ring-track {
+  stroke: var(--m-paper);
+  stroke-opacity: 0.25;
+}
+.mirror-spinner {
+  width: min(30vw, 18vh);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1.2vh solid rgba(245, 242, 233, 0.22);
+  border-top-color: var(--m-coral);
+  box-shadow: var(--m-glow);
+  animation: mirror-spin 1s linear infinite;
+  will-change: transform;
+}
+
+/* ---- Reveal ---- */
 .mirror-reveal {
-  background: radial-gradient(circle at 50% 45%, rgba(40, 20, 60, 0.9), #000 75%);
+  background: transparent;
 }
 .mirror-strip {
   max-height: 68vh;
   max-width: 82vw;
   border-radius: 1.2vh;
-  box-shadow: 0 2vh 8vh rgba(0, 0, 0, 0.8);
+  box-shadow: 0 0 0 0.6vh var(--m-paper), 0 0 8vh color-mix(in srgb, var(--m-coral) 55%, transparent);
   animation: mirror-reveal 1.1s cubic-bezier(0.2, 0.9, 0.2, 1) 0.2s both;
   will-change: transform, opacity;
 }
 
+/* ---- Thanks + QR ---- */
 .mirror-thanks {
-  background: radial-gradient(circle at 50% 40%, rgba(60, 20, 70, 0.95), #05030a 80%);
+  background: #000;
 }
 .mirror-qr {
   display: flex;
@@ -105,24 +185,46 @@
   gap: 2vh;
   animation: mirror-pop 0.6s ease-out both;
 }
+/* The QR needs a white card to scan; kept modest, with a glow so it reads as a lit sign. */
 .mirror-qr-code {
-  width: min(56vw, 38vh);
-  height: min(56vw, 38vh);
+  width: min(44vw, 28vh);
+  height: min(44vw, 28vh);
   background: #fff;
-  padding: 2vh;
+  padding: 1.6vh;
   border-radius: 2vh;
   box-sizing: border-box;
+  box-shadow: 0 0 5vh color-mix(in srgb, var(--m-coral) 45%, transparent);
 }
 .mirror-qr-code svg {
   width: 100%;
   height: 100%;
+  display: block;
+}
+.mirror-qr-caption {
+  font-weight: 600;
+  font-size: clamp(40px, 3.8vw, 60px);
+  color: var(--m-paper);
+  letter-spacing: 0.02em;
 }
 .mirror-notice {
-  font-size: clamp(20px, 2.6vw, 44px);
-  background: rgba(0, 0, 0, 0.55);
+  margin: 0;
+  font-weight: 400;
+  font-size: clamp(40px, 3.4vw, 54px);
+  color: var(--m-paper);
+  border: 0.25vh solid var(--m-paper);
   padding: 1.4vh 3vw;
   border-radius: 1.4vh;
-  margin: 0;
+  background: #000;
+}
+
+/* ---- Error / offline ---- */
+.mirror-error {
+  background: #000;
+}
+.mirror-error .mirror-title {
+  font-size: clamp(52px, 7vw, 110px);
+  color: var(--m-coral);
+  text-shadow: var(--m-glow);
 }
 
 @keyframes mirror-float {
@@ -132,8 +234,30 @@
     opacity: 0.85;
   }
   50% {
-    transform: translateY(-2vh) scale(1.05);
+    transform: translateY(-2vh) scale(1.04);
     opacity: 1;
+  }
+}
+@keyframes mirror-sweep {
+  0%,
+  100% {
+    transform: translateX(-40vw) skewX(-12deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.55;
+  }
+  55% {
+    opacity: 0.55;
+  }
+  70% {
+    transform: translateX(120vw) skewX(-12deg);
+    opacity: 0;
+  }
+}
+@keyframes mirror-spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 @keyframes mirror-pop {
@@ -162,7 +286,7 @@
 }
 @keyframes mirror-flash {
   0% {
-    opacity: 0.95;
+    opacity: 1;
   }
   100% {
     opacity: 0;
@@ -187,15 +311,19 @@
   .mirror-pulse,
   .mirror-count,
   .mirror-pop,
-  .mirror-strip {
+  .mirror-strip,
+  .mirror-qr,
+  .mirror-flash {
     animation-duration: 0.01s;
     animation-iteration-count: 1;
   }
-}
-
-.mirror-recording {
-  justify-content: flex-end;
-  padding-bottom: 8vh;
-  background: none;
-  pointer-events: none;
+  .mirror-sweep {
+    animation: none;
+    opacity: 0;
+  }
+  /* A static ring-shaped cue instead of a spin. */
+  .mirror-spinner {
+    animation: none;
+    border-color: var(--m-coral);
+  }
 }

@@ -8,6 +8,7 @@ import { useShareQr } from "../booth/useShareQr";
 import type { MirrorScript } from "../lib/mirror/script";
 import { shouldForwardKey, startTriggers, triggerKey, type TriggerMessage } from "../lib/mirror/triggers";
 import { useMirror } from "./useMirror";
+import "../ui/tokens.css";
 import "./mirror.css";
 
 interface Props {
@@ -96,6 +97,7 @@ export default function MirrorGuest({ flow, script, slots, deviceId, active, blo
 
       {state.phase === "attract" && (
         <div className="mirror-screen mirror-attract" role="status">
+          {!blocked && state.cameraOk && <span className="mirror-sweep" aria-hidden="true" />}
           {blocked ? (
             <span className="mirror-title">{blocked}</span>
           ) : state.cameraOk ? (
@@ -121,7 +123,7 @@ export default function MirrorGuest({ flow, script, slots, deviceId, active, blo
             </span>
           )}
           {step.shot >= 0 && (
-            <span className="mirror-hint">{t("shotOf", { n: step.shot + 1, total: state.config.shots })}</span>
+            <span className="mirror-chip">{t("shotOf", { n: step.shot + 1, total: state.config.shots })}</span>
           )}
         </div>
       )}
@@ -144,7 +146,7 @@ export default function MirrorGuest({ flow, script, slots, deviceId, active, blo
 
       {state.phase === "composing" && (
         <div className="mirror-screen" role="status">
-          <div className="spinner" />
+          <div className="mirror-spinner" aria-hidden="true" />
           <span className="mirror-hint">{t("composing")}</span>
         </div>
       )}
@@ -168,12 +170,12 @@ export default function MirrorGuest({ flow, script, slots, deviceId, active, blo
           {qr.status === "ready" && (
             <div className="mirror-qr">
               <div className="mirror-qr-code" role="img" aria-label={t("shareScan")} dangerouslySetInnerHTML={{ __html: qr.qrSvg }} />
-              <span className="mirror-hint">{t("shareScan")}</span>
+              <span className="mirror-qr-caption">{t("shareScan")}</span>
             </div>
           )}
           {qr.status === "pending" && (
             <div className="mirror-qr" role="status">
-              <div className="spinner" />
+              <div className="mirror-spinner" aria-hidden="true" />
               <span className="mirror-hint">{t("shareUploading")}</span>
             </div>
           )}
@@ -187,7 +189,7 @@ export default function MirrorGuest({ flow, script, slots, deviceId, active, blo
       )}
 
       {state.phase === "error" && (
-        <div className="mirror-screen" role="alert">
+        <div className="mirror-screen mirror-error" role="alert">
           <span className="mirror-title">{state.error === "compose" ? t("errCompose") : state.error === "clip" ? t("errClip") : t("errCamera")}</span>
         </div>
       )}
