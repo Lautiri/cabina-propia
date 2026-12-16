@@ -293,9 +293,9 @@ export default function SettingsScreen({ initial, onSaved, onOpenEvents, onOpenS
         <Field label={t("newPin")}>
           <input type="password" inputMode="numeric" autoComplete="off" value={newPin} onChange={(e) => setNewPin(e.target.value)} />
         </Field>
-        <button type="button" className="btn btn-secondary" disabled={!curPin || !newPin} onClick={() => void changePin()}>
+        <Pill disabled={!curPin || !newPin} onClick={() => void changePin()}>
           {t("changePin")}
-        </button>
+        </Pill>
       </section>
       </div>
     </main>
