@@ -1,5 +1,6 @@
 import type { TFunction } from "../lib/booth/i18n";
 import type { AppMode } from "../lib/mirror/settings";
+import Pill from "../ui/Pill";
 
 interface Props {
   t: TFunction;
@@ -19,29 +20,27 @@ export default function Launcher({ t, recommended, eventName, onStart, onOperato
     { mode: "mirror", label: t("launcherMirror") },
   ];
   return (
-    <main className="launcher">
-      <h1>{t("launcherTitle")}</h1>
-      {eventName && <p className="launcher-event">{eventName}</p>}
-      <div className="launcher-choices">
+    <main className="op-launcher">
+      <h1 className="ui-display op-launcher-title">{t("launcherTitle")}</h1>
+      {eventName && <p className="ui-eyebrow op-launcher-event">{eventName}</p>}
+      <div className="op-launcher-choices">
         {choices.map((c) => (
           <button
             key={c.mode}
             type="button"
-            className={`launcher-btn${c.mode === recommended ? " recommended" : ""}`}
+            className={`op-launcher-btn${c.mode === recommended ? " recommended" : ""}`}
             onClick={() => onStart(c.mode)}
             autoFocus={c.mode === recommended}
           >
-            <span>{c.label}</span>
+            <span className="ui-display">{c.label}</span>
             {c.mode === recommended && <small>{t("launcherEventMode")}</small>}
           </button>
         ))}
       </div>
-      <button type="button" className="btn btn-secondary launcher-operator" onClick={onManual}>
-        {t("launcherManual")}
-      </button>
-      <button type="button" className="btn btn-secondary launcher-operator" onClick={onOperator}>
-        {t("launcherSettings")}
-      </button>
+      <div className="op-launcher-ops">
+        <Pill onClick={onManual}>{t("launcherManual")}</Pill>
+        <Pill onClick={onOperator}>{t("launcherSettings")}</Pill>
+      </div>
     </main>
   );
 }

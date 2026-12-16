@@ -67,16 +67,16 @@ export default function PinDialog({ t, onSuccess, onCancel }: Props) {
   }, [press, submit, onCancel]);
 
   return (
-    <div className="pin-backdrop" role="dialog" aria-modal="true" aria-label={t("pinTitle")}>
-      <div className="pin-card">
-        <h2>{t("pinTitle")}</h2>
-        <p className="pin-dots" aria-label={t("pinPrompt")}>
+    <div className="op-pin-backdrop" role="dialog" aria-modal="true" aria-label={t("pinTitle")}>
+      <div className="op-pin-card">
+        <h2 className="ui-display">{t("pinTitle")}</h2>
+        <p className="op-pin-dots" aria-label={t("pinPrompt")}>
           {pin.length === 0 ? t("pinPrompt") : "●".repeat(pin.length)}
         </p>
-        <p className="pin-msg" role="alert">
+        <p className="op-pin-msg" role="alert">
           {locked ? t("pinLocked", { s: lockLeft }) : wrong ? t("pinWrong") : " "}
         </p>
-        <div className="keypad">
+        <div className="op-keypad">
           {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => (
             <button key={d} type="button" onClick={() => press(d)} disabled={locked}>
               {d}
@@ -88,11 +88,11 @@ export default function PinDialog({ t, onSuccess, onCancel }: Props) {
           <button type="button" onClick={() => press("0")} disabled={locked}>
             0
           </button>
-          <button type="button" className="accent" onClick={() => void submit()} disabled={locked || pin.length < 4}>
+          <button type="button" className="enter" onClick={() => void submit()} disabled={locked || pin.length < 4}>
             {t("pinEnter")}
           </button>
         </div>
-        <button type="button" className="link" onClick={onCancel}>
+        <button type="button" className="op-pin-cancel" onClick={onCancel}>
           {t("pinCancel")}
         </button>
       </div>
