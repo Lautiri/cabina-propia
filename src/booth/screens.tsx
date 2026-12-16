@@ -5,6 +5,7 @@ import type { BoothState } from "../lib/booth/machine";
 import type { EffectiveSettings } from "../lib/booth/events";
 import type { QrState } from "../lib/booth/shareQr";
 import ClipPlayer from "./ClipPlayer";
+import { GuestButton, GuestChip, Sticker } from "./GuestParts";
 import ProgressRing from "./ProgressRing";
 import type { Send } from "./useBooth";
 
@@ -47,18 +48,40 @@ function useThumbs(ids: number[]): Record<number, string> {
   return urls;
 }
 
+/** Inline camera glyph for the idle call to action (no external assets). */
+function CameraIcon() {
+  return (
+    <svg className="g-cta-icon" viewBox="0 0 48 48" aria-hidden="true">
+      <path
+        d="M17 9l-3 5H8a4 4 0 0 0-4 4v18a4 4 0 0 0 4 4h32a4 4 0 0 0 4-4V18a4 4 0 0 0-4-4h-6l-3-5H17z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="3.5"
+        strokeLinejoin="round"
+      />
+      <circle cx="24" cy="26" r="7.5" fill="none" stroke="currentColor" strokeWidth="3.5" />
+    </svg>
+  );
+}
+
 export function IdleScreen({ state, settings, blocked, t, send }: ScreenProps) {
   const disabled = !state.cameraOk || Boolean(blocked);
   return (
-    <button
-      type="button"
-      className="screen screen-idle"
-      disabled={disabled}
-      onClick={() => send({ type: "start" })}
-    >
-      {settings.branding.title && <span className="brand-title">{settings.branding.title}</span>}
-      <span className="cta pulse">{blocked ?? (!state.cameraOk ? t("cameraUnavailable") : t("startCta"))}</span>
-      {!disabled && <span className="hint">{settings.welcomeText.trim() || t("idleHint")}</span>}
+    <button type="button" className="g-screen g-idle" disabled={disabled} onClick={() => send({ type: "start" })}>
+      {settings.branding.title && <Sticker className="g-brand">{settings.branding.title}</Sticker>}
+      {disabled ? (
+        <span className="g-pause-card" role="status">
+          {blocked ?? t("cameraUnavailable")}
+        </span>
+      ) : (
+        <>
+          <span className="g-cta">
+            <CameraIcon />
+            <span>{t("startCta")}</span>
+          </span>
+          <GuestChip className="g-hint-chip">{settings.welcomeText.trim() || t("idleHint")}</GuestChip>
+        </>
+      )}
     </button>
   );
 }
@@ -66,22 +89,35 @@ export function IdleScreen({ state, settings, blocked, t, send }: ScreenProps) {
 export function CountdownScreen({ state, t }: ScreenProps) {
   const { shotIndex, countdownLeft, config } = state;
   return (
-    <div className="screen screen-countdown" aria-live="assertive">
-      <span className="shot-label">{t("shotOf", { n: shotIndex + 1, total: config.shots })}</span>
-      <span key={`${shotIndex}-${countdownLeft}`} className="big-number">
+    <div className="g-screen g-shoot" aria-live="assertive">
+      <GuestChip tone="live" className="g-top-chip">
+        {t("shotOf", { n: shotIndex + 1, total: config.shots })}
+      </GuestChip>
+      <span key={`${shotIndex}-${countdownLeft}`} className="g-count">
         {countdownLeft}
       </span>
-      <span className="hint">{countdownLeft <= 1 ? t("smile") : t("getReady")}</span>
+      <div className="g-bar">{countdownLeft <= 1 ? t("smile") : t("getReady")}</div>
     </div>
   );
 }
 
 export function CapturingScreen({ state, settings, t }: ScreenProps) {
   return (
-    <div className="screen screen-countdown">
-      <span className="shot-label">{t("shotOf", { n: state.shotIndex + 1, total: state.config.shots })}</span>
-      {settings.flash && <div className="shutter-flash" />}
+    <div className="g-screen g-shoot">
+      <GuestChip tone="live" className="g-top-chip">
+        {t("shotOf", { n: state.shotIndex + 1, total: state.config.shots })}
+      </GuestChip>
+      {settings.flash && <div className="g-flash" />}
     </div>
+  );
+}
+
+/** Cancel / back to the start; the machine resets from any guest phase. */
+function BackButton({ t, send }: Pick<ScreenProps, "t" | "send">) {
+  return (
+    <GuestButton variant="ghost" onClick={() => send({ type: "reset" })}>
+      {t("errBack")}
+    </GuestButton>
   );
 }
 
@@ -89,26 +125,24 @@ export function ReviewScreen({ state, t, send }: ScreenProps) {
   const thumbs = useThumbs(state.captureIds);
   const retakesLeft = state.config.maxRetakes - state.retakesUsed;
   return (
-    <div className="screen screen-panel">
-      <h1 className="title">{t("reviewTitle")}</h1>
-      <div className="thumb-grid">
+    <div className="g-screen g-panel">
+      <h1 className="g-title">{t("reviewTitle")}</h1>
+      <div className="g-thumbs">
         {state.captureIds.map((id) => (
-          <div key={id} className="thumb">
+          <div key={id} className="g-thumb">
             {thumbs[id] && <img src={thumbs[id]} alt="" draggable={false} />}
           </div>
         ))}
       </div>
-      <div className="actions">
+      <div className="g-actions">
         {retakesLeft > 0 && (
-          <button type="button" className="btn btn-secondary" onClick={() => send({ type: "retake" })}>
+          <GuestButton variant="secondary" note={t("retakesLeft", { n: retakesLeft })} onClick={() => send({ type: "retake" })}>
             {t("retake")}
-            <small>{t("retakesLeft", { n: retakesLeft })}</small>
-          </button>
+          </GuestButton>
         )}
-        <button type="button" className="btn btn-primary" onClick={() => send({ type: "accept" })}>
-          {t("reviewAccept")}
-        </button>
+        <GuestButton onClick={() => send({ type: "accept" })}>{t("reviewAccept")}</GuestButton>
       </div>
+      <BackButton t={t} send={send} />
     </div>
   );
 }
@@ -117,36 +151,32 @@ export function SelectScreen({ state, t, send }: ScreenProps) {
   const thumbs = useThumbs(state.captureIds);
   const need = state.config.slots;
   return (
-    <div className="screen screen-panel">
-      <h1 className="title">{t("selectTitle", { n: need })}</h1>
-      <div className="thumb-grid">
+    <div className="g-screen g-panel">
+      <h1 className="g-title">{t("selectTitle", { n: need })}</h1>
+      <div className="g-thumbs">
         {state.captureIds.map((id) => {
           const order = state.selected.indexOf(id);
           return (
             <button
               key={id}
               type="button"
-              className={`thumb thumb-pick${order >= 0 ? " picked" : ""}`}
+              className={`g-thumb g-pick${order >= 0 ? " picked" : ""}`}
               aria-pressed={order >= 0}
               onClick={() => send({ type: "toggle", captureId: id })}
             >
               {thumbs[id] && <img src={thumbs[id]} alt="" draggable={false} />}
-              {order >= 0 && <span className="badge">{order + 1}</span>}
+              {order >= 0 && <Sticker className="g-pick-badge">{order + 1}</Sticker>}
             </button>
           );
         })}
       </div>
-      <span className="hint">{t("selectProgress", { n: state.selected.length, total: need })}</span>
-      <div className="actions">
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={state.selected.length !== need}
-          onClick={() => send({ type: "confirmSelection" })}
-        >
+      <GuestChip className="g-count-chip">{t("selectProgress", { n: state.selected.length, total: need })}</GuestChip>
+      <div className="g-actions">
+        <GuestButton disabled={state.selected.length !== need} onClick={() => send({ type: "confirmSelection" })}>
           {t("selectConfirm")}
-        </button>
+        </GuestButton>
       </div>
+      <BackButton t={t} send={send} />
     </div>
   );
 }
@@ -159,22 +189,23 @@ function recordingLabel(state: BoothState): string | undefined {
 
 export function RecordingScreen({ state, t }: ScreenProps) {
   return (
-    <div className="screen screen-recording" role="status" aria-live="polite">
-      <span className="shot-label rec-label">
-        <span className="rec-dot" aria-hidden="true" />
+    <div className="g-screen g-shoot g-recording" role="status" aria-live="polite">
+      <GuestChip tone="rec" className="g-top-chip">
         {t("recording")}
-      </span>
-      <ProgressRing percent={state.clipProgress} label={recordingLabel(state)} />
-      <span className="hint">{state.config.experience === "boomerang" ? t("recordingHintBoomerang") : t("recordingHint")}</span>
+      </GuestChip>
+      <div className="g-ring-on-stage">
+        <ProgressRing percent={state.clipProgress} label={recordingLabel(state)} />
+      </div>
+      <div className="g-bar">{state.config.experience === "boomerang" ? t("recordingHintBoomerang") : t("recordingHint")}</div>
     </div>
   );
 }
 
 export function ClipProcessingScreen({ state, t }: ScreenProps) {
   return (
-    <div className="screen screen-progress" role="status">
+    <div className="g-screen g-panel g-wait" role="status">
       <ProgressRing percent={state.clipProgress} />
-      <span className="title">{t("processingClip")}</span>
+      <span className="g-title g-breathe">{t("processingClip")}</span>
     </div>
   );
 }
@@ -182,29 +213,27 @@ export function ClipProcessingScreen({ state, t }: ScreenProps) {
 export function ClipReviewScreen({ state, t, send }: ScreenProps) {
   const retakesLeft = state.config.maxRetakes - state.retakesUsed;
   return (
-    <div className="screen screen-panel">
-      <h1 className="title">{t("clipReviewTitle")}</h1>
-      {state.clip && <ClipPlayer clip={state.clip} className="clip-player" />}
-      <div className="actions">
+    <div className="g-screen g-panel">
+      <h1 className="g-title">{t("clipReviewTitle")}</h1>
+      {state.clip && <ClipPlayer clip={state.clip} className="g-clip" />}
+      <div className="g-actions">
         {retakesLeft > 0 && (
-          <button type="button" className="btn btn-secondary" onClick={() => send({ type: "retake" })}>
+          <GuestButton variant="secondary" note={t("retakesLeft", { n: retakesLeft })} onClick={() => send({ type: "retake" })}>
             {t("retake")}
-            <small>{t("retakesLeft", { n: retakesLeft })}</small>
-          </button>
+          </GuestButton>
         )}
-        <button type="button" className="btn btn-primary" onClick={() => send({ type: "accept" })}>
-          {t("clipAccept")}
-        </button>
+        <GuestButton onClick={() => send({ type: "accept" })}>{t("clipAccept")}</GuestButton>
       </div>
+      <BackButton t={t} send={send} />
     </div>
   );
 }
 
 export function ProgressScreen({ state, t }: ScreenProps) {
   return (
-    <div className="screen screen-progress" role="status">
-      <div className="spinner" />
-      <span className="title">{state.phase === "printing" ? t("printing") : t("composing")}</span>
+    <div className="g-screen g-panel g-wait" role="status">
+      <div className="g-spinner" aria-hidden="true" />
+      <span className="g-title g-breathe">{state.phase === "printing" ? t("printing") : t("composing")}</span>
     </div>
   );
 }
@@ -219,27 +248,29 @@ export function ThanksScreen({ state, settings, t, qr }: ScreenProps) {
           ? t("warnPrintOther")
           : null;
   return (
-    <div className="screen screen-thanks">
-      <span className="cta">{t("thanksTitle")}</span>
-      <span className="hint">{settings.thanksText.trim() || t(state.clip ? "thanksClipBody" : "thanksBody")}</span>
-      {settings.phoneText.trim() && <span className="hint">{settings.phoneText}</span>}
+    <div className="g-screen g-panel g-thanks">
+      <div className="g-thanks-copy">
+        <Sticker className="g-thanks-sticker">{t("thanksTitle")}</Sticker>
+        <p className="g-lead">{settings.thanksText.trim() || t(state.clip ? "thanksClipBody" : "thanksBody")}</p>
+        {settings.phoneText.trim() && <p className="g-lead g-phone">{settings.phoneText}</p>}
+        {qr?.status === "offline" && <p className="g-note">{t("shareOffline")}</p>}
+        {warning && (
+          <p className="g-note warn" role="alert">
+            {warning}
+          </p>
+        )}
+      </div>
       {qr?.status === "ready" && (
-        <div className="share-qr">
-          <div className="share-qr-code" role="img" aria-label={t("shareScan")} dangerouslySetInnerHTML={{ __html: qr.qrSvg }} />
-          <span className="hint">{t("shareScan")}</span>
+        <div className="g-qr">
+          <div className="g-qr-card" role="img" aria-label={t("shareScan")} dangerouslySetInnerHTML={{ __html: qr.qrSvg }} />
+          <p className="g-qr-text">{t("shareScan")}</p>
         </div>
       )}
       {qr?.status === "pending" && (
-        <div className="share-qr" role="status">
-          <div className="spinner" />
-          <span className="hint">{t("shareUploading")}</span>
+        <div className="g-qr" role="status">
+          <div className="g-spinner" aria-hidden="true" />
+          <p className="g-qr-text">{t("shareUploading")}</p>
         </div>
-      )}
-      {qr?.status === "offline" && <p className="notice">{t("shareOffline")}</p>}
-      {warning && (
-        <p className="notice" role="alert">
-          {warning}
-        </p>
       )}
     </div>
   );
@@ -247,15 +278,13 @@ export function ThanksScreen({ state, settings, t, qr }: ScreenProps) {
 
 export function ErrorScreen({ state, t, send }: ScreenProps) {
   return (
-    <div className="screen screen-progress" role="alert">
-      <span className="title">{state.error === "compose" ? t("errCompose") : state.error === "clip" ? t("errClip") : t("errCamera")}</span>
-      <div className="actions">
-        <button type="button" className="btn btn-secondary" onClick={() => send({ type: "reset" })}>
+    <div className="g-screen g-panel" role="alert">
+      <h1 className="g-title">{state.error === "compose" ? t("errCompose") : state.error === "clip" ? t("errClip") : t("errCamera")}</h1>
+      <div className="g-actions">
+        <GuestButton variant="secondary" onClick={() => send({ type: "reset" })}>
           {t("errBack")}
-        </button>
-        <button type="button" className="btn btn-primary" onClick={() => send({ type: "retry" })}>
-          {t("errRetry")}
-        </button>
+        </GuestButton>
+        <GuestButton onClick={() => send({ type: "retry" })}>{t("errRetry")}</GuestButton>
       </div>
     </div>
   );

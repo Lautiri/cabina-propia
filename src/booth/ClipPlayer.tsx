@@ -27,7 +27,7 @@ export default function ClipPlayer({ clip, className }: Props) {
       if (created) URL.revokeObjectURL(created);
     };
   }, [clip.mediaId, clip.kind]);
-  if (!url) return <div className={`${className ?? ""} clip-loading`} aria-busy="true" />;
+  if (!url) return <div className={`${className ?? ""} g-clip-loading`} aria-busy="true" />;
   return clip.kind === "gif" ? (
     <img className={className} src={url} alt="" draggable={false} />
   ) : (

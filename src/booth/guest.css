@@ -1,0 +1,536 @@
+/* Guest (kiosk) flow in the paper/ink/coral look. Seen standing, at 1 m, in dim light:
+   text >= 28px, touch targets >= 64px, no scroll. Sizes use vmin so 1920x1080 and 1080x1920 share one layout.
+   Only transform and opacity animate. Needs ../ui/tokens.css. */
+
+.booth {
+  --g-pad: max(24px, 4vmin);
+  --g-body: max(28px, 3.2vmin);
+  --g-title: clamp(44px, 7.5vmin, 110px);
+  --g-btn-h: max(72px, 9vmin);
+  --g-scrim: rgba(0, 0, 0, 0.4);
+  font-family: var(--font-text);
+}
+
+.g-screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: max(20px, 3vmin);
+  padding: var(--g-pad);
+  box-sizing: border-box;
+  text-align: center;
+  border: 0;
+  font: inherit;
+  color: var(--paper);
+  overflow: hidden;
+}
+
+/* ---- Over the camera (stage look) ---- */
+.g-idle {
+  justify-content: flex-end;
+  padding-bottom: max(48px, 10vmin);
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0) 60%);
+  cursor: pointer;
+}
+.g-idle:disabled {
+  justify-content: center;
+  background: rgba(10, 10, 10, 0.78);
+  cursor: default;
+}
+.g-shoot {
+  background: radial-gradient(circle, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0.45));
+  pointer-events: none;
+}
+.g-recording {
+  justify-content: center;
+}
+
+.g-brand {
+  position: absolute;
+  top: var(--g-pad);
+  right: var(--g-pad);
+  max-width: 60vmin;
+  font-size: max(28px, 3.4vmin);
+}
+
+.g-cta {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: max(16px, 2.4vmin);
+  min-height: var(--g-btn-h);
+  padding: max(20px, 2.6vmin) max(40px, 6vmin);
+  border-radius: var(--radius-pill);
+  background: var(--coral);
+  color: #fff;
+  font-family: var(--font-display);
+  letter-spacing: -0.5px;
+  font-size: clamp(44px, 8vmin, 120px);
+  line-height: 1.05;
+  box-shadow: 0 1.4vmin 5vmin rgba(0, 0, 0, 0.5);
+  animation: g-breathe 2.4s ease-in-out infinite;
+}
+/* Halo: a larger copy of the pill that fades out, animating only transform and opacity. */
+.g-cta::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 4px solid var(--coral);
+  pointer-events: none;
+  animation: g-halo 2.4s ease-out infinite;
+}
+.g-cta-icon {
+  width: 1.1em;
+  height: 1.1em;
+  flex: none;
+}
+.g-hint-chip,
+.g-count-chip {
+  font-size: var(--g-body);
+  padding: 0.35em 1em;
+  max-width: 90%;
+}
+.g-pause-card {
+  max-width: 80%;
+  padding: max(24px, 3.4vmin) max(32px, 5vmin);
+  border-radius: var(--radius-stage);
+  background: var(--card);
+  color: var(--ink);
+  font-family: var(--font-display);
+  letter-spacing: -0.5px;
+  font-size: clamp(36px, 5.6vmin, 80px);
+  line-height: 1.15;
+  border-bottom: 1.2vmin solid var(--coral);
+}
+
+.g-top-chip {
+  position: absolute;
+  top: var(--g-pad);
+  font-size: var(--g-body);
+  padding: 0.3em 1em;
+}
+.g-count {
+  font-family: var(--font-display);
+  letter-spacing: -0.5px;
+  font-size: clamp(240px, 46vmin, 680px);
+  line-height: 1;
+  color: var(--paper);
+  text-shadow: 0 0 5vmin rgba(0, 0, 0, 0.55);
+  animation: g-pop 1s ease-out both;
+}
+.g-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  min-height: max(72px, 10vmin);
+  padding: 0 var(--g-pad);
+  background: var(--g-scrim);
+  font-weight: 700;
+  font-size: max(32px, 4vmin);
+}
+.g-flash {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  animation: g-flash 0.45s ease-out forwards;
+}
+
+/* Chips and dots (translucent monitor chips, like the operator stage) */
+.g-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  border-radius: var(--radius-pill);
+  background: var(--g-scrim);
+  color: var(--paper);
+  font-weight: 700;
+  line-height: 1.2;
+  box-sizing: border-box;
+}
+.g-dot {
+  width: 0.5em;
+  height: 0.5em;
+  border-radius: 50%;
+  background: var(--coral);
+  box-shadow: 0 0 0.6em var(--coral);
+  flex: none;
+}
+.g-dot.rec {
+  background: #ff3b3b;
+  box-shadow: 0 0 0.6em #ff3b3b;
+  animation: g-blink 1s ease-in-out infinite;
+}
+.g-sticker {
+  display: inline-grid;
+  place-items: center;
+  padding: 0.35em 0.9em;
+  border-radius: var(--radius-pill);
+  background: var(--coral);
+  color: #fff;
+  font-family: var(--font-display);
+  letter-spacing: -0.5px;
+  line-height: 1.1;
+  transform: rotate(-9deg);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+}
+
+/* ---- Progress ring ---- */
+.g-ring {
+  position: relative;
+  width: min(44vmin, 520px);
+  aspect-ratio: 1;
+  color: var(--ink);
+}
+.g-ring svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.g-ring-track {
+  fill: none;
+  stroke: currentColor;
+  stroke-opacity: 0.14;
+  stroke-width: 8;
+}
+.g-ring-bar {
+  fill: none;
+  stroke: var(--coral);
+  stroke-width: 8;
+  stroke-linecap: round;
+}
+.g-ring-label {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  letter-spacing: -0.5px;
+  font-size: min(16vmin, 200px);
+}
+.g-ring-on-stage .g-ring {
+  color: var(--paper);
+  filter: drop-shadow(0 0 3vmin rgba(0, 0, 0, 0.5));
+}
+
+/* ---- Paper panels ---- */
+.g-panel {
+  background: var(--paper);
+  color: var(--ink);
+}
+.g-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: -0.5px;
+  font-size: var(--g-title);
+  line-height: 1.08;
+  color: var(--ink);
+  max-width: 94%;
+}
+.g-lead {
+  margin: 0;
+  max-width: 28em;
+  font-size: max(30px, 3.8vmin);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink);
+}
+.g-phone {
+  color: var(--coral-ink);
+  font-weight: 800;
+}
+.g-wait {
+  gap: max(28px, 5vmin);
+}
+.g-breathe {
+  animation: g-fade 2.2s ease-in-out infinite;
+}
+.g-spinner {
+  width: min(22vmin, 240px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: max(10px, 1.6vmin) solid rgba(22, 32, 26, 0.14);
+  border-top-color: var(--coral);
+  animation: spin 1s linear infinite;
+}
+
+.g-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: max(16px, 2.2vmin);
+  width: 100%;
+  max-height: 52%;
+  min-height: 0;
+}
+.g-thumb {
+  position: relative;
+  flex: 0 1 min(30vmin, 30%);
+  min-width: 64px;
+  aspect-ratio: 4 / 3;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  background: var(--card);
+  border: max(6px, 0.8vmin) solid var(--card);
+  box-shadow: var(--shadow-stage);
+}
+.g-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: calc(var(--radius-card) - 8px);
+}
+.g-pick {
+  cursor: pointer;
+  opacity: 0.6;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+.g-pick:active {
+  transform: scale(0.97);
+}
+.g-pick.picked {
+  opacity: 1;
+  border-color: var(--coral);
+}
+.g-pick-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: max(48px, 6vmin);
+  height: max(48px, 6vmin);
+  padding: 0;
+  border-radius: 50%;
+  font-size: max(28px, 3.4vmin);
+}
+.g-count-chip {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.g-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: max(16px, 2.4vmin);
+}
+.g-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: max(240px, 30vmin);
+  min-height: var(--g-btn-h);
+  padding: 0 max(32px, 4.4vmin);
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--ink);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+.g-btn-label {
+  font-family: var(--font-display);
+  letter-spacing: -0.5px;
+  font-size: max(32px, 4.2vmin);
+  line-height: 1.1;
+}
+.g-btn-note {
+  font-size: max(28px, 2.8vmin);
+  font-weight: 700;
+  color: var(--muted);
+}
+.g-btn.primary {
+  background: var(--coral);
+  border-color: var(--coral);
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(226, 84, 60, 0.35);
+}
+.g-btn.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 6px;
+}
+.g-btn.ghost .g-btn-label {
+  font-family: var(--font-text);
+  font-weight: 700;
+  font-size: max(28px, 3.2vmin);
+}
+.g-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.g-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.g-btn:focus-visible,
+.g-pick:focus-visible,
+.g-idle:focus-visible {
+  outline: 4px solid var(--coral);
+  outline-offset: 4px;
+}
+
+.g-clip {
+  max-width: 94%;
+  max-height: 50%;
+  border-radius: var(--radius-stage);
+  box-shadow: var(--shadow-stage);
+  background: #000;
+}
+.g-clip-loading {
+  width: min(80vmin, 90%);
+  aspect-ratio: 16 / 9;
+  max-height: 50%;
+  border-radius: var(--radius-stage);
+  background: var(--stage-grad);
+}
+
+/* ---- Thanks ---- */
+.g-thanks {
+  gap: max(24px, 4vmin);
+}
+.g-thanks-copy,
+.g-qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: max(20px, 3vmin);
+  min-width: 0;
+}
+.g-thanks-sticker {
+  font-size: clamp(56px, 11vmin, 150px);
+  padding: 0.25em 0.8em;
+}
+.g-qr-card {
+  width: min(46vmin, 560px);
+  aspect-ratio: 1;
+  padding: max(16px, 2.4vmin);
+  box-sizing: border-box;
+  border-radius: var(--radius-stage);
+  background: #fff;
+  box-shadow: var(--shadow-stage);
+}
+.g-qr-card svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.g-qr-text {
+  margin: 0;
+  max-width: 18em;
+  font-size: var(--g-body);
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--ink);
+}
+.g-note {
+  margin: 0;
+  max-width: 28em;
+  padding: max(16px, 2vmin) max(24px, 3vmin);
+  border-radius: var(--radius-card);
+  background: var(--card);
+  border: 1.5px solid var(--line);
+  border-left: 1.2vmin solid var(--coral);
+  color: var(--ink);
+  font-size: var(--g-body);
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+}
+@media (orientation: landscape) {
+  .g-thanks {
+    flex-direction: row;
+    gap: 6vmin;
+  }
+  .g-thanks-copy {
+    flex: 1 1 0;
+  }
+  .g-qr {
+    flex: 0 0 auto;
+  }
+}
+
+@keyframes g-breathe {
+  50% {
+    transform: scale(1.04);
+  }
+}
+@keyframes g-halo {
+  from {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  to {
+    transform: scale(1.18);
+    opacity: 0;
+  }
+}
+@keyframes g-pop {
+  from {
+    transform: scale(1.4);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+@keyframes g-flash {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes g-blink {
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes g-fade {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .g-cta,
+  .g-cta::after,
+  .g-count,
+  .g-dot.rec,
+  .g-breathe,
+  .g-btn,
+  .g-pick {
+    animation: none;
+    transition: none;
+  }
+  .g-cta::after {
+    display: none;
+  }
+  .g-btn:active:not(:disabled),
+  .g-pick:active {
+    transform: none;
+  }
+  .g-flash {
+    display: none;
+  }
+  /* A static ring-shaped cue instead of a spin. */
+  .g-spinner {
+    animation: none;
+    border-top-color: var(--coral);
+    border-right-color: var(--coral);
+  }
+}

@@ -44,7 +44,17 @@ import {
 } from "./screens";
 import { useBooth } from "./useBooth";
 import { useShareQr } from "./useShareQr";
+import "@fontsource/archivo-black/400.css";
+import "@fontsource/inter/400.css";
+import "@fontsource/inter/500.css";
+import "@fontsource/inter/600.css";
+import "@fontsource/inter/700.css";
+import "@fontsource/inter/800.css";
+import "../ui/tokens.css";
+import "../ui/ui.css";
 import "./booth.css";
+import "./operator.css";
+import "./guest.css";
 
 type View = "booth" | "pin" | "manual" | "settings" | "events" | "stats" | "uploads" | "diagnostics";
 
@@ -284,7 +294,7 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
   const showPreview = SHOWS_PREVIEW.has(state.phase);
   const accent = flow.branding.accentColor;
   return (
-    <div className={`booth phase-${state.phase}`} style={accent ? ({ "--accent": accent } as CSSProperties) : undefined}>
+    <div className={`booth phase-${state.phase}`} style={accent ? ({ "--accent": accent, "--coral": accent } as CSSProperties) : undefined}>
       <div className="preview-wrap" style={{ visibility: showPreview ? "visible" : "hidden" }}>
         <LivePreview
           deviceId={deviceId}
