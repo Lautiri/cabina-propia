@@ -9,7 +9,7 @@ const es = {
   ...editor.es,
   ...boothStrings.es,
   // Idle
-  startCta: "Tocá para empezar",
+  startCta: "¡Prepárense para la foto!",
   idleHint: "¡Sacate unas fotos y llevate el recuerdo!",
   cameraUnavailable: "La cabina no está disponible por ahora",
   // Capture
@@ -493,7 +493,7 @@ export type TKey = keyof typeof es;
 const en: Record<TKey, string> = {
   ...editor.en,
   ...boothStrings.en,
-  startCta: "Touch to start",
+  startCta: "Get ready for the photo!",
   idleHint: "Take some photos and keep the memory!",
   cameraUnavailable: "The booth is unavailable right now",
   shotOf: "Photo {n} of {total}",

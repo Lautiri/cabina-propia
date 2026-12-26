@@ -25,6 +25,6 @@ describe("i18n", () => {
   });
 
   it("guest strings use Spanish voseo", () => {
-    expect(dictionaries.es.startCta).toBe("Tocá para empezar");
+    expect(dictionaries.es.startCta).toBe("¡Prepárense para la foto!");
   });
 });
