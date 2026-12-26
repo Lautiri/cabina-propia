@@ -1,0 +1,1202 @@
+{
+ "default": {
+  "version": 1,
+  "width": 600,
+  "height": 1800,
+  "duplicate2up": true,
+  "layers": [
+   {
+    "id": "background",
+    "type": "background",
+    "name": "Background",
+    "x": 0,
+    "y": 0,
+    "w": 600,
+    "h": 1800,
+    "rotation": 0,
+    "opacity": 1,
+    "visible": true,
+    "locked": true,
+    "color": "#ffffff"
+   },
+   {
+    "id": "photo-1",
+    "type": "photo",
+    "name": "Photo 1",
+    "x": 45,
+    "y": 75,
+    "w": 541,
+    "h": 406,
+    "rotation": 0,
+    "opacity": 1,
+    "visible": true,
+    "locked": false,
+    "photo": 0,
+    "radius": 0
+   },
+   {
+    "id": "photo-2",
+    "type": "photo",
+    "name": "Photo 2",
+    "x": 45,
+    "y": 494,
+    "w": 541,
+    "h": 406,
+    "rotation": 0,
+    "opacity": 1,
+    "visible": true,
+    "locked": false,
+    "photo": 1,
+    "radius": 0
+   },
+   {
+    "id": "photo-3",
+    "type": "photo",
+    "name": "Photo 3",
+    "x": 45,
+    "y": 913,
+    "w": 541,
+    "h": 406,
+    "rotation": 0,
+    "opacity": 1,
+    "visible": true,
+    "locked": false,
+    "photo": 2,
+    "radius": 0
+   },
+   {
+    "id": "design",
+    "type": "design",
+    "name": "Design",
+    "x": 0,
+    "y": 0,
+    "w": 600,
+    "h": 1800,
+    "rotation": 0,
+    "opacity": 1,
+    "visible": true,
+    "locked": false
+   }
+  ]
+ },
+ "valid": [
+  {
+   "version": 1,
+   "width": 600,
+   "height": 1800,
+   "duplicate2up": true,
+   "layers": [
+    {
+     "id": "background",
+     "type": "background",
+     "name": "Background",
+     "x": 0,
+     "y": 0,
+     "w": 600,
+     "h": 1800,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": true,
+     "color": "#ffffff"
+    },
+    {
+     "id": "photo-1",
+     "type": "photo",
+     "name": "Photo 1",
+     "x": 45,
+     "y": 75,
+     "w": 541,
+     "h": 406,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false,
+     "photo": 0,
+     "radius": 0
+    },
+    {
+     "id": "photo-2",
+     "type": "photo",
+     "name": "Photo 2",
+     "x": 45,
+     "y": 494,
+     "w": 541,
+     "h": 406,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false,
+     "photo": 1,
+     "radius": 0
+    },
+    {
+     "id": "photo-3",
+     "type": "photo",
+     "name": "Photo 3",
+     "x": 45,
+     "y": 913,
+     "w": 541,
+     "h": 406,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false,
+     "photo": 2,
+     "radius": 0
+    },
+    {
+     "id": "design",
+     "type": "design",
+     "name": "Design",
+     "x": 0,
+     "y": 0,
+     "w": 600,
+     "h": 1800,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "img",
+     "type": "image",
+     "name": "Logo",
+     "x": -50,
+     "y": 1700,
+     "w": 200,
+     "h": 200,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false,
+     "assetId": "abc"
+    },
+    {
+     "id": "t",
+     "type": "text",
+     "name": "Title",
+     "x": 0,
+     "y": 1400,
+     "w": 600,
+     "h": 120,
+     "rotation": -180,
+     "opacity": 0,
+     "visible": true,
+     "locked": false,
+     "text": "¡Fiesta de Ángela!",
+     "font": "anton",
+     "fontSize": 72,
+     "color": "#e23333"
+    },
+    {
+     "id": "hidden",
+     "type": "photo",
+     "name": "Spare",
+     "x": 0,
+     "y": 0,
+     "w": 10,
+     "h": 10,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": false,
+     "locked": false,
+     "photo": 5,
+     "radius": 12
+    }
+   ]
+  }
+ ],
+ "invalid": [
+  {
+   "name": "wrong version",
+   "fields": [
+    "version"
+   ],
+   "doc": {
+    "version": 2
+   }
+  },
+  {
+   "name": "wrong canvas",
+   "fields": [
+    "width",
+    "height"
+   ],
+   "doc": {
+    "width": 1200,
+    "height": 1801
+   }
+  },
+  {
+   "name": "single strip",
+   "fields": [
+    "duplicate2up"
+   ],
+   "doc": {
+    "duplicate2up": false
+   }
+  },
+  {
+   "name": "too many layers",
+   "fields": [
+    "layers"
+   ],
+   "add": [
+    {
+     "id": "x0",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x1",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x2",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x3",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x4",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x5",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x6",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x7",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x8",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x9",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x10",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x11",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x12",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x13",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x14",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x15",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x16",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x17",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x18",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x19",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x20",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x21",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x22",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x23",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x24",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x25",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x26",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x27",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x28",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x29",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x30",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x31",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x32",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x33",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x34",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x35",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x36",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x37",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x38",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x39",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x40",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x41",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x42",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x43",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x44",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x45",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x46",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x47",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x48",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x49",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x50",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x51",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x52",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x53",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x54",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    },
+    {
+     "id": "x55",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    }
+   ]
+  },
+  {
+   "name": "duplicate id",
+   "fields": [
+    "layers.design.id"
+   ],
+   "add": [
+    {
+     "id": "design",
+     "type": "design",
+     "name": "d",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    }
+   ]
+  },
+  {
+   "name": "empty box",
+   "fields": [
+    "layers.design.w",
+    "layers.design.h"
+   ],
+   "layer": {
+    "id": "design",
+    "w": 0,
+    "h": -1
+   }
+  },
+  {
+   "name": "far away",
+   "fields": [
+    "layers.design.x",
+    "layers.design.y"
+   ],
+   "layer": {
+    "id": "design",
+    "x": 20001,
+    "y": -20001
+   }
+  },
+  {
+   "name": "rotation and opacity",
+   "fields": [
+    "layers.design.rotation",
+    "layers.design.opacity"
+   ],
+   "layer": {
+    "id": "design",
+    "rotation": 181,
+    "opacity": 1.5
+   }
+  },
+  {
+   "name": "long layer name",
+   "fields": [
+    "layers.design.name"
+   ],
+   "layer": {
+    "id": "design",
+    "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   }
+  },
+  {
+   "name": "bad background colour",
+   "fields": [
+    "layers.background.color"
+   ],
+   "layer": {
+    "id": "background",
+    "color": "white"
+   }
+  },
+  {
+   "name": "negative radius",
+   "fields": [
+    "layers.photo-1.radius"
+   ],
+   "layer": {
+    "id": "photo-1",
+    "radius": -1
+   }
+  },
+  {
+   "name": "photo index out of range",
+   "fields": [
+    "layers.photo-3.photo"
+   ],
+   "layer": {
+    "id": "photo-3",
+    "photo": 8
+   }
+  },
+  {
+   "name": "gap in photo indexes",
+   "fields": [
+    "layers"
+   ],
+   "layer": {
+    "id": "photo-2",
+    "photo": 3
+   }
+  },
+  {
+   "name": "no visible photo",
+   "fields": [
+    "layers"
+   ],
+   "remove": [
+    "photo-1",
+    "photo-2",
+    "photo-3"
+   ]
+  },
+  {
+   "name": "bad text layer",
+   "fields": [
+    "layers.t.text",
+    "layers.t.fontSize",
+    "layers.t.color"
+   ],
+   "add": [
+    {
+     "id": "t",
+     "type": "text",
+     "name": "t",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false,
+     "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "font": "jakarta",
+     "fontSize": 0,
+     "color": "#12"
+    }
+   ]
+  },
+  {
+   "name": "image without asset",
+   "fields": [
+    "layers.i.assetId"
+   ],
+   "add": [
+    {
+     "id": "i",
+     "type": "image",
+     "name": "i",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false,
+     "assetId": ""
+    }
+   ]
+  },
+  {
+   "name": "unknown layer type",
+   "fields": [
+    "doc"
+   ],
+   "add": [
+    {
+     "id": "s",
+     "type": "sticker",
+     "name": "s",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false
+    }
+   ]
+  },
+  {
+   "name": "unknown font",
+   "fields": [
+    "doc"
+   ],
+   "add": [
+    {
+     "id": "t",
+     "type": "text",
+     "name": "t",
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1,
+     "rotation": 0,
+     "opacity": 1,
+     "visible": true,
+     "locked": false,
+     "text": "x",
+     "font": "comic",
+     "fontSize": 10,
+     "color": "#000000"
+    }
+   ]
+  },
+  {
+   "name": "missing field",
+   "fields": [
+    "doc"
+   ],
+   "add": [
+    {
+     "id": "d2",
+     "type": "design"
+    }
+   ]
+  }
+ ]
+}
