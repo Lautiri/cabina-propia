@@ -441,13 +441,17 @@ impl UploadQueue {
     }
 
     /// Enqueues a finished video / GIF when the event's policy wants media. `Ok(None)` = not wanted.
-    pub fn auto_enqueue_media(&self, event_id: i64, kind: UploadKind, path: &str) -> Result<Option<EnqueueResult>, QueueError> {
+    pub fn auto_enqueue_media(&self, event_id: i64, kind: UploadKind, path: &str, session_id: Option<i64>) -> Result<Option<EnqueueResult>, QueueError> {
         let Ok(ev) = self.events.get(event_id) else { return Ok(None) };
         if !ev.overrides.upload_policy().media || !self.configured() {
             return Ok(None);
         }
         let new = NewUpload { event_id, kind, file_path: path.to_string(), composition_id: None, capture_id: None };
-        self.enqueue_in(&new, self.current_session(&new)?).map(Some)
+        let session_id = match session_id {
+            Some(s) => Some(s),
+            None => self.current_session(&new)?,
+        };
+        self.enqueue_in(&new, session_id).map(Some)
     }
 
     /// Enqueues the session video when the event's policy wants it (its own switch, on by default).
@@ -1130,7 +1134,7 @@ mod tests {
         let f = fx();
         let ev = f.event();
         f.reader.put("v.mp4", bytes(100, 3));
-        assert!(f.q.auto_enqueue_media(ev, UploadKind::Video, "v.mp4").unwrap().is_none(), "clips are opt-in");
+        assert!(f.q.auto_enqueue_media(ev, UploadKind::Video, "v.mp4", None).unwrap().is_none(), "clips are opt-in");
         assert!(f.q.auto_enqueue_session_video(ev, "v.mp4", None).unwrap().is_some(), "on by default");
         f.events.update_overrides(ev, &serde_json::json!({"upload": {"sessionVideo": false}})).unwrap();
         f.reader.put("w.mp4", bytes(100, 4));

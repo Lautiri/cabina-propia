@@ -5,6 +5,7 @@
 //! encoding them with an ffmpeg sidecar. Heavy work never runs on the UI thread: commands only enqueue and
 //! the worker thread does the rest, reporting progress to the UI through a listener (a Tauri channel).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -15,6 +16,7 @@ use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use super::ffmpeg::{self, BoomerangParams, GifParams, VideoParams, FRAME_PATTERN};
+use super::session::{self, SessionRecorder, SESSION_FPS, SESSION_MAX_SECONDS};
 use super::settings::{self, MediaSettings, MAX_VIDEO_SECONDS, MIN_VIDEO_SECONDS};
 use super::sizecap::{self, Attempt};
 use super::{ClipKind, ClipSource, DiskSpace, EncodeProc, MediaEncoder, MediaError, MediaUploader, ProcessKiller};
@@ -27,6 +29,7 @@ use crate::uploads::UploadKind;
 
 const MB: u64 = 1024 * 1024;
 const FRAME_JPEG_QUALITY: u8 = 92;
+const SESSION_FILE: &str = "session.mp4";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -168,6 +171,14 @@ fn mime_for_kind(kind: &str) -> &'static str {
     if kind == "gif" { "image/gif" } else { "video/mp4" }
 }
 
+/// Session videos encode outside the worker (the guest is still in front of the camera); the worker only
+/// waits for and registers the finished ones.
+#[derive(Default)]
+struct Sessions {
+    live: Option<(i64, SessionRecorder)>,
+    finishing: HashMap<i64, SessionRecorder>,
+}
+
 pub struct MediaQueue {
     db: Db,
     encoder: Arc<dyn MediaEncoder>,
@@ -181,6 +192,7 @@ pub struct MediaQueue {
     /// The running job and its cancel flag.
     active: Mutex<Option<(i64, Arc<AtomicBool>)>>,
     wake: (Mutex<bool>, Condvar),
+    sessions: Mutex<Sessions>,
 }
 
 /// Percent of the recording done, reported to `on_progress` only when it changes.
@@ -225,6 +237,7 @@ impl MediaQueue {
             listener: Mutex::new(None),
             active: Mutex::new(None),
             wake: (Mutex::new(false), Condvar::new()),
+            sessions: Mutex::default(),
         }
     }
 
@@ -290,14 +303,9 @@ impl MediaQueue {
             }
             ClipKind::Gif => st.gif_seconds,
             ClipKind::Boomerang => 0,
+            ClipKind::Session => return Err(MediaError::Invalid("the session video is started with start_session_video".into())),
         };
-        std::fs::create_dir_all(&self.config.media_dir)?;
-        if let Some(free) = self.disk.free_bytes(&self.config.media_dir) {
-            let needed = u64::from(st.min_free_mb) * MB;
-            if free < needed {
-                return Err(MediaError::LowDisk { free_mb: free / MB, needed_mb: needed / MB });
-            }
-        }
+        self.check_disk(&st)?;
         let spec = serde_json::to_string(&JobSpec { seconds, mirror: new.mirror, settings: st }).map_err(|e| MediaError::Invalid(e.to_string()))?;
         let id = {
             let conn = self.db.conn();
@@ -310,6 +318,147 @@ impl MediaQueue {
         self.emit_job(id);
         self.notify();
         self.get(id)
+    }
+
+    fn check_disk(&self, st: &MediaSettings) -> Result<(), MediaError> {
+        std::fs::create_dir_all(&self.config.media_dir)?;
+        if let Some(free) = self.disk.free_bytes(&self.config.media_dir) {
+            let needed = u64::from(st.min_free_mb) * MB;
+            if free < needed {
+                return Err(MediaError::LowDisk { free_mb: free / MB, needed_mb: needed / MB });
+            }
+        }
+        Ok(())
+    }
+
+    // ---- session video ---------------------------------------------------------------------------
+
+    fn sessions(&self) -> std::sync::MutexGuard<'_, Sessions> {
+        self.sessions.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Starts recording the preview for the current guest session; returns the job id. A recording the UI
+    /// never finished is cancelled first.
+    pub fn start_session_video(&self, event_id: Option<i64>) -> Result<i64, MediaError> {
+        let st = settings::load(&self.db);
+        self.check_disk(&st)?;
+        let stale = self.sessions().live.as_ref().map(|(id, _)| *id);
+        if let Some(id) = stale {
+            self.cancel(id)?;
+        }
+        let spec = JobSpec { seconds: SESSION_MAX_SECONDS, mirror: false, settings: st.clone() };
+        let spec = serde_json::to_string(&spec).map_err(|e| MediaError::Invalid(e.to_string()))?;
+        let id = {
+            let mut sessions = self.sessions();
+            let id = {
+                let conn = self.db.conn();
+                let session_id: Option<i64> = conn
+                    .query_row(
+                        "SELECT id FROM sessions WHERE event_id=?1 AND ended_at IS NULL AND source='guest' ORDER BY id DESC LIMIT 1",
+                        [event_id],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let now = self.clock.now_ms();
+                conn.execute(
+                    "INSERT INTO media_jobs (event_id, session_id, kind, spec, state, phase, enqueued_at, started_at) VALUES (?1, ?2, ?3, ?4, 'encoding', 'recording', ?5, ?5)",
+                    params![event_id, session_id, ClipKind::Session.as_str(), spec, now],
+                )?;
+                conn.last_insert_rowid()
+            };
+            let tmp = self.job_tmp(id);
+            std::fs::create_dir_all(&tmp)?;
+            let db = self.db.clone();
+            let on_pid = Box::new(move |pid: Option<u32>| {
+                let _ = db.conn().execute("UPDATE media_jobs SET pid=?2 WHERE id=?1", params![id, pid.map(i64::from)]);
+            });
+            let recorder = SessionRecorder::start(self.encoder.clone(), st, tmp.join(SESSION_FILE), on_pid)?;
+            self.source.tap_session(Some(recorder.tap()));
+            sessions.live = Some((id, recorder));
+            id
+        };
+        self.emit_job(id);
+        Ok(id)
+    }
+
+    /// Ends the recording and queues it; returns at once.
+    pub fn finish_session_video(&self, id: i64) -> Result<i64, MediaError> {
+        {
+            let mut sessions = self.sessions();
+            let Some((live, recorder)) = sessions.live.take_if(|(live, _)| *live == id) else {
+                drop(sessions);
+                let job = self.get(id)?;
+                return Err(MediaError::InvalidState { id, state: job.state.as_str().into() });
+            };
+            self.source.tap_session(None);
+            recorder.finish_input();
+            sessions.finishing.insert(live, recorder);
+            self.db.conn().execute("UPDATE media_jobs SET state='queued', phase=NULL, updated_at=datetime('now') WHERE id=?1", [id])?;
+        }
+        self.emit_job(id);
+        self.notify();
+        Ok(id)
+    }
+
+    /// Removes a session video the worker has not picked up yet.
+    fn take_session(&self, id: i64) -> Option<SessionRecorder> {
+        let mut sessions = self.sessions();
+        if let Some((_, recorder)) = sessions.live.take_if(|(live, _)| *live == id) {
+            self.source.tap_session(None);
+            return Some(recorder);
+        }
+        sessions.finishing.remove(&id)
+    }
+
+    fn discard_session(&self, id: i64, recorder: SessionRecorder, state: JobState, reason: Option<&str>) -> Result<(), MediaError> {
+        recorder.abort();
+        let _ = std::fs::remove_dir_all(self.job_tmp(id));
+        self.db.conn().execute(
+            "UPDATE media_jobs SET state=?2, phase=NULL, pid=NULL, last_error=?3, finished_at=?4, updated_at=datetime('now') WHERE id=?1",
+            params![id, state.as_str(), reason, self.clock.now_ms()],
+        )?;
+        self.emit_job(id);
+        Ok(())
+    }
+
+    /// App exit: no ffmpeg process or scratch file of a session video may outlive the app.
+    pub fn shutdown_sessions(&self) {
+        let ids: Vec<i64> = {
+            let sessions = self.sessions();
+            sessions.live.iter().map(|(id, _)| *id).chain(sessions.finishing.keys().copied()).collect()
+        };
+        for id in ids {
+            if let Some(recorder) = self.take_session(id)
+                && let Err(e) = self.discard_session(id, recorder, JobState::Failed, Some("interrupted: the app was closed"))
+            {
+                eprintln!("could not discard session video {id}: {e}");
+            }
+        }
+    }
+
+    fn run_session(&self, id: i64, spec: &JobSpec, tmp: &Path, cancel: &AtomicBool) -> Result<Vec<Produced>, MediaError> {
+        let recorder = self.sessions().finishing.remove(&id);
+        let Some(recorder) = recorder else {
+            let cancelled = cancel.load(Ordering::SeqCst) || self.get(id)?.state == JobState::Cancelled;
+            return Err(if cancelled { MediaError::Cancelled } else { MediaError::Encoder("the session recording was interrupted".into()) });
+        };
+        self.set_phase(id, "processing");
+        let mut rec = recorder.wait();
+        if let Some(e) = rec.error.take() {
+            if let Some(mut p) = rec.proc.take() {
+                p.kill();
+            }
+            return Err(e);
+        }
+        let Some(mut proc) = rec.proc.take() else {
+            return Err(MediaError::Encoder("no frames were recorded".into()));
+        };
+        let duration_ms = u64::from(rec.frames) * 1000 / u64::from(SESSION_FPS);
+        let waited = self.wait_proc(id, proc.as_mut(), self.timeout(spec), cancel, duration_ms);
+        self.set_pid(id, None);
+        waited?;
+        let (width, height) = session::output_size(&spec.settings, rec.size.0, rec.size.1);
+        Ok(vec![Produced { kind: "video", path: tmp.join(SESSION_FILE), width, height, duration_ms }])
     }
 
     pub fn get(&self, id: i64) -> Result<MediaJob, MediaError> {
@@ -369,6 +518,10 @@ impl MediaQueue {
 
     /// Queued jobs are cancelled at once; a running one is told to stop and its ffmpeg is killed.
     pub fn cancel(&self, id: i64) -> Result<MediaJob, MediaError> {
+        if let Some(recorder) = self.take_session(id) {
+            self.discard_session(id, recorder, JobState::Cancelled, None)?;
+            return self.get(id);
+        }
         let n = self.db.conn().execute(
             "UPDATE media_jobs SET state='cancelled', finished_at=?2, updated_at=datetime('now') WHERE id=?1 AND state='queued'",
             params![id, self.clock.now_ms()],
@@ -458,7 +611,7 @@ impl MediaQueue {
         let Some((id, kind, spec_json)) = next else { return Ok(TickOutcome::Idle) };
         let started = Instant::now();
         let claimed = self.db.conn().execute(
-            "UPDATE media_jobs SET state='encoding', phase='recording', progress=0, started_at=?2, updated_at=datetime('now') WHERE id=?1 AND state='queued'",
+            "UPDATE media_jobs SET state='encoding', phase=CASE kind WHEN 'session' THEN 'processing' ELSE 'recording' END, progress=0, started_at=?2, updated_at=datetime('now') WHERE id=?1 AND state='queued'",
             params![id, self.clock.now_ms()],
         )?;
         if claimed == 0 {
@@ -527,6 +680,7 @@ impl MediaQueue {
             ClipKind::Video => self.run_video(id, spec, &tmp, cancel)?,
             ClipKind::Gif => self.run_gif(id, spec, &tmp, cancel)?,
             ClipKind::Boomerang => self.run_boomerang(id, spec, &tmp, cancel)?,
+            ClipKind::Session => self.run_session(id, spec, &tmp, cancel)?,
         };
         self.register(id, kind, produced)
     }
@@ -706,7 +860,8 @@ impl MediaQueue {
 
     /// Moves outputs into their final place, registers them and hands them to the upload queue.
     fn register(&self, id: i64, kind: ClipKind, produced: Vec<Produced>) -> Result<(), MediaError> {
-        let event_id: Option<i64> = self.db.conn().query_row("SELECT event_id FROM media_jobs WHERE id=?1", [id], |r| r.get(0))?;
+        let (event_id, session_id): (Option<i64>, Option<i64>) =
+            self.db.conn().query_row("SELECT event_id, session_id FROM media_jobs WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let dir = self.config.media_dir.join(match event_id {
             Some(e) => format!("event_{e}"),
             None => "no_event".into(),
@@ -728,7 +883,12 @@ impl MediaQueue {
             };
             if let Some(ev) = event_id {
                 let upload_kind = if p.kind == "gif" { UploadKind::Gif } else { UploadKind::Video };
-                if let Some(upload_id) = self.uploader.enqueue(ev, upload_kind, &path_str) {
+                let upload = if kind == ClipKind::Session {
+                    self.uploader.enqueue_session_video(ev, &path_str, session_id)
+                } else {
+                    self.uploader.enqueue(ev, upload_kind, &path_str, session_id)
+                };
+                if let Some(upload_id) = upload {
                     self.db.conn().execute("UPDATE media SET upload_id=?2 WHERE id=?1", params![media_id, upload_id])?;
                 }
             }
