@@ -22,6 +22,7 @@ import {
   SelectScreen,
   ThanksScreen,
 } from "./screens";
+import { useAdvanceKey } from "./useAdvanceKey";
 import type { Send } from "./useBooth";
 import { useEventOverlay } from "./useEventOverlay";
 import { useShareQr } from "./useShareQr";
@@ -65,6 +66,9 @@ export default function GuestBooth({ state, flow, send, deviceId, active, blocke
     },
     [busy, send],
   );
+
+  const advance = useCallback(() => send({ type: "advance" }), [send]);
+  useAdvanceKey(active && !busy && !(state.phase === "idle" && blocked), advance);
 
   const props = { state, settings, t, send: guardedSend, blocked, qr, art };
   const accent = settings.branding.accentColor;

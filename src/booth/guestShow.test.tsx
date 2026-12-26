@@ -194,6 +194,35 @@ describe("guest booth quick settings", () => {
     expect(screen.getByRole("alert").textContent).toContain(t("quickSaveError"));
   });
 
+  it("space advances the session, once per press", () => {
+    const p = props();
+    render(<GuestBooth {...p} />);
+    // Prevented, so a focused button is not pressed as well.
+    expect(fireEvent.keyDown(window, { key: " " })).toBe(false);
+    fireEvent.keyDown(window, { key: " ", repeat: true });
+    fireEvent.keyDown(window, { key: " ", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "a" });
+    expect(p.send.mock.calls).toEqual([[{ type: "advance" }]]);
+  });
+
+  it("space only types while the quick panel is open", async () => {
+    const p = props();
+    render(<GuestBooth {...p} />);
+    await openPanel();
+    expect(fireEvent.keyDown(screen.getByLabelText(t("quickButtonText")), { key: " " })).toBe(true);
+    expect(p.send).not.toHaveBeenCalled();
+  });
+
+  it("space does not start a blocked booth, but a running session goes on", () => {
+    const p = props();
+    const { rerender } = render(<GuestBooth {...p} blocked="x" />);
+    fireEvent.keyDown(window, { key: " " });
+    expect(p.send).not.toHaveBeenCalled();
+    rerender(<GuestBooth {...p} blocked="x" state={st({ phase: "reviewing", captureIds: [1, 2, 3] })} />);
+    fireEvent.keyDown(window, { key: " " });
+    expect(p.send).toHaveBeenCalledWith({ type: "advance" });
+  });
+
   it("hides the arrow outside the waiting screen", () => {
     render(<GuestBooth {...props()} state={st({ phase: "countdown", countdownLeft: 2 })} />);
     expect(screen.queryByRole("button", { name: t("quickOpen") })).toBeNull();

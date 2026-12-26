@@ -521,3 +521,39 @@ describe("clip experiences", () => {
     expect(apply(s, { type: "tick", now: T + 25_000 }).phase).toBe("idle");
   });
 });
+
+describe("advance (the operator's space bar)", () => {
+  const more: MachineConfig = { ...cfg, shots: 5 };
+  const adv = { type: "advance", now: T } as const;
+
+  it("starts a session from idle, unless the camera is unavailable", () => {
+    expect(run(initialState(cfg), adv)).toEqual(run(initialState(cfg), { type: "start", now: T }));
+    const noCamera = apply(initialState(cfg), { type: "cameraStatus", ok: false, now: T });
+    expect(run(noCamera, adv)[0].phase).toBe("idle");
+  });
+
+  it("accepts the photos under review", () => {
+    expect(run(capturedAll(), adv)).toEqual(run(capturedAll(), { type: "accept", now: T }));
+  });
+
+  it("completes the selection with the first photos left and composes", () => {
+    const s = apply(capturedAll(more), { type: "accept", now: T });
+    expect(run(s, adv)[1]).toEqual([{ type: "compose", captureIds: [100, 101, 102], session: 1 }]);
+    const picked = apply(s, { type: "toggle", captureId: 103, now: T });
+    expect(run(picked, adv)[1]).toEqual([{ type: "compose", captureIds: [103, 100, 101], session: 1 }]);
+  });
+
+  it("retries after an error", () => {
+    const s = toCountdownDone(apply(initialState(cfg), { type: "start", now: T }));
+    const failed = apply(s, { type: "captureFailed", session: s.session, now: T });
+    expect(run(failed, adv)[0].phase).toBe("countdown");
+  });
+
+  it("does nothing while the booth works or shows the result", () => {
+    const counting = apply(initialState(cfg), { type: "start", now: T });
+    const composing = apply(capturedAll(), { type: "accept", now: T });
+    const printing = apply(composing, { type: "composeDone", session: composing.session, compositionId: 9, now: T });
+    expect(printing.phase).toBe("printing");
+    for (const s of [counting, toCountdownDone(counting), composing, printing]) expect(run(s, adv)).toEqual([s, []]);
+  });
+});

@@ -111,6 +111,8 @@ export interface BoothState {
 
 export type BoothEvent = { now: number } & (
   | { type: "start" }
+  /** The operator's space bar: whatever moves the session forward from here. */
+  | { type: "advance" }
   | { type: "countdownTick" }
   | { type: "tick" }
   | { type: "touch" }
@@ -300,6 +302,24 @@ export function reduce(s: BoothState, e: BoothEvent): Result {
         clip: null,
         clipProgress: 0,
       });
+
+    case "advance":
+      switch (s.phase) {
+        case "idle":
+          return reduce(s, { type: "start", now: e.now });
+        case "reviewing":
+        case "clipReview":
+          return reduce(s, { type: "accept", now: e.now });
+        case "selecting": {
+          // Picked photos keep their order; the first ones left fill the rest.
+          const left = s.captureIds.filter((id) => !s.selected.includes(id));
+          return startCompose(s, [...s.selected, ...left].slice(0, s.config.slots), e.now);
+        }
+        case "error":
+          return reduce(s, { type: "retry", now: e.now });
+        default:
+          return stay(s);
+      }
 
     case "countdownTick": {
       if (s.phase !== "countdown") return stay(s);
