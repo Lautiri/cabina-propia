@@ -235,13 +235,31 @@ impl TemplateStore {
                  ON CONFLICT(event_id) DO UPDATE SET doc = excluded.doc, updated_at = datetime('now')",
                 params![event_id, serde_json::to_string(doc)?],
             )?;
-            for id in owned.iter().filter(|id| !used.contains(id.as_str())) {
-                tx.execute("DELETE FROM template_assets WHERE id = ?1", [id])?;
-            }
             tx.commit()?;
         }
-        self.sweep()?;
         Ok(doc.clone())
+    }
+
+    /// Drops the assets no saved template references, then their files. Saving never does this: the editor can
+    /// still undo back to a removed image. Call only when no editor history exists, such as at app start.
+    pub fn purge_unused(&self) -> Result<(), TemplateError> {
+        let _files = lock(&self.files);
+        // One statement: a document that cannot be read fails it and nothing is deleted.
+        self.db.conn().execute(
+            "DELETE FROM template_assets WHERE id NOT IN (
+                 SELECT json_extract(layer.value, '$.assetId')
+                 FROM event_templates t, json_each(t.doc, '$.layers') layer
+                 WHERE t.event_id = template_assets.event_id
+                   AND json_extract(layer.value, '$.assetId') IS NOT NULL)",
+            [],
+        )?;
+        self.sweep()
+    }
+
+    /// Removes the files of rows that are gone, such as those of a deleted event.
+    pub fn sweep_files(&self) -> Result<(), TemplateError> {
+        let _files = lock(&self.files);
+        self.sweep()
     }
 
     /// Back to the default template; the event's imported images go with the saved one.
@@ -258,7 +276,7 @@ impl TemplateStore {
         self.sweep()
     }
 
-    /// Removes the files no row points at (unused images, deleted events, interrupted writes). Needs `files`.
+    /// Removes the files no row points at (purged images, deleted events, interrupted writes). Needs `files`.
     fn sweep(&self) -> Result<(), TemplateError> {
         let used: HashSet<String> = self
             .db
@@ -585,8 +603,20 @@ mod tests {
     }
 
     #[test]
-    fn save_and_reset_remove_unused_images_but_keep_files_shared_with_another_event() {
-        let (dir, db, store) = setup();
+    fn saving_keeps_unused_images_so_the_editor_can_undo() {
+        let (dir, _db, store) = setup();
+        let logo = store.import_image(1, "l", &png(2, 2, [2, 2, 2, 255])).unwrap();
+        store.save(1, &with_image(&logo.asset_id)).unwrap();
+        store.save(1, &default_template()).unwrap();
+        assert_eq!(files(&dir).len(), 1);
+        // Undo, then save again.
+        store.save(1, &with_image(&logo.asset_id)).unwrap();
+        assert!(store.asset_data_url(&logo.asset_id).is_ok());
+    }
+
+    #[test]
+    fn the_startup_purge_drops_what_no_saved_template_references() {
+        let (dir, _db, store) = setup();
         let shared = png(2, 2, [1, 1, 1, 255]);
         let used = store.import_image(1, "u", &png(2, 2, [2, 2, 2, 255])).unwrap();
         let unused = store.import_image(1, "n", &png(2, 2, [3, 3, 3, 255])).unwrap();
@@ -594,16 +624,26 @@ mod tests {
         let theirs = store.import_image(2, "s", &shared).unwrap();
         assert_eq!(files(&dir).len(), 3, "one file per content");
         store.save(1, &with_image(&used.asset_id)).unwrap();
+        store.save(2, &with_image(&theirs.asset_id)).unwrap();
+        store.purge_unused().unwrap();
         assert!(store.asset_data_url(&used.asset_id).is_ok());
+        assert!(store.asset_data_url(&theirs.asset_id).is_ok(), "shared content stays for its user");
         assert!(store.asset_data_url(&unused.asset_id).is_err());
         assert!(store.asset_data_url(&mine.asset_id).is_err());
-        assert!(store.asset_data_url(&theirs.asset_id).is_ok());
         assert_eq!(files(&dir).len(), 2);
+    }
+
+    #[test]
+    fn reset_and_event_deletion_free_the_files() {
+        let (dir, db, store) = setup();
+        let shared = png(2, 2, [1, 1, 1, 255]);
+        store.import_image(1, "a", &png(2, 2, [2, 2, 2, 255])).unwrap();
+        store.import_image(1, "s", &shared).unwrap();
+        store.import_image(2, "s", &shared).unwrap();
         store.reset(1).unwrap();
-        assert_eq!(files(&dir).len(), 1);
-        // Files of deleted events are swept by the next save or reset.
+        assert_eq!(files(&dir).len(), 1, "the shared file stays");
         db.conn().execute("DELETE FROM events WHERE id = 2", []).unwrap();
-        store.reset(1).unwrap();
+        store.sweep_files().unwrap();
         assert!(files(&dir).is_empty());
     }
 
