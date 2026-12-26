@@ -13,6 +13,16 @@ use crate::db::{Db, DbError};
 use crate::printing::queue::{calibration_key, SETTING_OVERSCAN_PCT};
 use crate::printing::Calibration;
 
+/// Where the guest screens take their colors from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeSource {
+    /// The theme extracted from the event design (falls back to Veko when there is none).
+    #[default]
+    Design,
+    Veko,
+}
+
 pub const SETTINGS_KEY: &str = "booth.settings";
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -48,6 +58,14 @@ pub struct BoothSettings {
     /// Skip the launcher on boot and start the last mode (kiosk reboot-safe).
     pub auto_start_last_mode: bool,
     pub mirror: MirrorSettings,
+    /// Label of the start button; empty means the default copy.
+    pub start_text: String,
+    /// How long the photos are shown while printing.
+    pub print_show_seconds: u32,
+    pub photo_slide_seconds: u32,
+    /// Record what happens between photos.
+    pub session_video: bool,
+    pub theme_source: ThemeSource,
 }
 
 impl Default for BoothSettings {
@@ -78,6 +96,11 @@ impl Default for BoothSettings {
             video_seconds: 10,
             auto_start_last_mode: false,
             mirror: MirrorSettings::default(),
+            start_text: String::new(),
+            print_show_seconds: 45,
+            photo_slide_seconds: 4,
+            session_video: true,
+            theme_source: ThemeSource::default(),
         }
     }
 }
@@ -97,6 +120,9 @@ pub enum SettingsError {
 }
 
 pub const MAX_TEXT_CHARS: usize = 80;
+pub const MAX_SHOT_DELAY_MS: u32 = 10_000;
+pub const PRINT_SHOW_SECONDS: std::ops::RangeInclusive<u32> = 5..=120;
+pub const PHOTO_SLIDE_SECONDS: std::ops::RangeInclusive<u32> = 2..=15;
 
 impl BoothSettings {
     pub fn validate(&self) -> Result<(), Vec<ValidationIssue>> {
@@ -117,7 +143,7 @@ impl BoothSettings {
         if !(1..=8).contains(&self.shots_per_session) {
             bad("shotsPerSession", "must be between 1 and 8");
         }
-        if self.delay_between_shots_ms > 10_000 {
+        if self.delay_between_shots_ms > MAX_SHOT_DELAY_MS {
             bad("delayBetweenShotsMs", "must be at most 10000");
         }
         if self.layout_id.trim().is_empty() {
@@ -152,6 +178,15 @@ impl BoothSettings {
         }
         if !(MIN_VIDEO_SECONDS..=MAX_VIDEO_SECONDS).contains(&self.video_seconds) {
             bad("videoSeconds", "must be between 3 and 30");
+        }
+        if self.start_text.chars().count() > MAX_TEXT_CHARS {
+            bad("startText", "too long");
+        }
+        if !PRINT_SHOW_SECONDS.contains(&self.print_show_seconds) {
+            bad("printShowSeconds", "must be between 5 and 120");
+        }
+        if !PHOTO_SLIDE_SECONDS.contains(&self.photo_slide_seconds) {
+            bad("photoSlideSeconds", "must be between 2 and 15");
         }
         self.mirror.validate_into(&mut issues);
         if issues.is_empty() { Ok(()) } else { Err(issues) }
@@ -284,6 +319,25 @@ mod tests {
         s.mirror.cooldown_seconds = 20;
         save(&db, &s).unwrap();
         assert_eq!(load(&db), s);
+    }
+
+    #[test]
+    fn veko_guest_flow_defaults_load_from_old_stored_settings() {
+        let old: BoothSettings = serde_json::from_str(r#"{"countdownSeconds":4}"#).unwrap();
+        for s in [old, BoothSettings::default()] {
+            assert_eq!((s.start_text.as_str(), s.print_show_seconds, s.photo_slide_seconds), ("", 45, 4));
+            assert_eq!((s.session_video, s.theme_source), (true, ThemeSource::Design));
+        }
+        let v = serde_json::to_value(BoothSettings::default()).unwrap();
+        assert_eq!((&v["themeSource"], &v["sessionVideo"], &v["startText"]), (&"design".into(), &true.into(), &"".into()));
+    }
+
+    #[test]
+    fn validates_the_start_label_and_the_printing_slideshow_timings() {
+        let ok = BoothSettings { start_text: "ñ".repeat(80), print_show_seconds: 5, photo_slide_seconds: 15, theme_source: ThemeSource::Veko, ..Default::default() };
+        assert!(ok.validate().is_ok());
+        let bad = BoothSettings { start_text: "x".repeat(81), print_show_seconds: 121, photo_slide_seconds: 1, ..Default::default() };
+        assert_eq!(fields(&bad), vec!["startText", "printShowSeconds", "photoSlideSeconds"]);
     }
 
     #[test]

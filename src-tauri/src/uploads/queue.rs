@@ -1451,7 +1451,7 @@ mod tests {
         assert!(f.q.auto_enqueue_capture(cap).unwrap().is_none(), "raw photos are off by default");
 
         f.events
-            .update(ev, &EventInput { name: "Boda".into(), layout_id: "l".into(), overrides: EventOverrides { upload: UploadOverrides { raw_photos: Some(true), strips: Some(false), media: None }, ..Default::default() }, ..Default::default() })
+            .update(ev, &EventInput { name: "Boda".into(), layout_id: "l".into(), overrides: EventOverrides { upload: UploadOverrides { raw_photos: Some(true), strips: Some(false), media: None, session_video: None }, ..Default::default() }, ..Default::default() })
             .unwrap();
         let photo = f.q.auto_enqueue_capture(cap).unwrap().expect("raw photos on");
         assert_eq!(photo.job.kind, "photo");

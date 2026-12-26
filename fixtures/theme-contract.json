@@ -1,0 +1,94 @@
+{
+  "veko": {
+    "bg": "#b80d1a",
+    "ink": "#ffffff",
+    "accent": "#16241c",
+    "accentInk": "#ffffff",
+    "secondary": "#ffb800",
+    "mirror": "#e23333",
+    "mirrorInk": "#ffffff",
+    "swatches": [
+      "#e23333",
+      "#ffb800",
+      "#16241c"
+    ]
+  },
+  "invalid": [
+    {
+      "name": "short hex",
+      "patch": {
+        "bg": "#fff"
+      },
+      "fields": [
+        "theme.bg"
+      ]
+    },
+    {
+      "name": "named colour",
+      "patch": {
+        "secondary": "red"
+      },
+      "fields": [
+        "theme.secondary"
+      ]
+    },
+    {
+      "name": "low ink contrast",
+      "patch": {
+        "ink": "#b80d1a"
+      },
+      "fields": [
+        "theme.ink"
+      ]
+    },
+    {
+      "name": "low accent ink contrast",
+      "patch": {
+        "accentInk": "#16241c"
+      },
+      "fields": [
+        "theme.accentInk"
+      ]
+    },
+    {
+      "name": "mirror ink below large text contrast",
+      "patch": {
+        "mirrorInk": "#e23333"
+      },
+      "fields": [
+        "theme.mirrorInk"
+      ]
+    },
+    {
+      "name": "bad swatch",
+      "patch": {
+        "swatches": [
+          "#000000",
+          "nope"
+        ]
+      },
+      "fields": [
+        "theme.swatches"
+      ]
+    },
+    {
+      "name": "too many swatches",
+      "patch": {
+        "swatches": [
+          "#000000",
+          "#000000",
+          "#000000",
+          "#000000",
+          "#000000",
+          "#000000",
+          "#000000",
+          "#000000",
+          "#000000"
+        ]
+      },
+      "fields": [
+        "theme.swatches"
+      ]
+    }
+  ]
+}

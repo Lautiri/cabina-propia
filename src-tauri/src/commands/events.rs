@@ -33,6 +33,12 @@ pub fn update_event(state: State<'_, AppState>, id: i64, input: EventInput) -> R
     Ok(state.events.update(id, &input)?)
 }
 
+/// Merges a partial overrides object into the event (quick settings, usable while it is active).
+#[tauri::command]
+pub fn update_event_overrides(state: State<'_, AppState>, event_id: i64, patch: serde_json::Value) -> Result<Event, CommandError> {
+    Ok(state.events.update_overrides(event_id, &patch)?)
+}
+
 /// Activates the event, then prefetches its design so it runs offline. A slow or failing prefetch never blocks activation.
 #[tauri::command]
 pub async fn activate_event(state: State<'_, AppState>, id: i64) -> Result<Event, CommandError> {

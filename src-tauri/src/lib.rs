@@ -83,6 +83,7 @@ pub fn run() {
             commands::events::list_events,
             commands::events::create_event,
             commands::events::update_event,
+            commands::events::update_event_overrides,
             commands::events::activate_event,
             commands::events::close_event,
             commands::events::delete_event,

@@ -5,9 +5,11 @@
 //! * [`service`]: lifecycle (draft/active/closed), sessions and CSV export on top of SQLite.
 //! * [`stats`]: SQL-aggregated statistics, per event or global.
 //! * [`csv`]: Excel-friendly CSV writing.
+//! * [`theme`]: per-event guest screen colors with contrast validation.
 
 pub mod csv;
 pub mod limits;
 pub mod model;
 pub mod service;
 pub mod stats;
+pub mod theme;

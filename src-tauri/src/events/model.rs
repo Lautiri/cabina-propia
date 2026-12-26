@@ -3,12 +3,14 @@
 use serde::{Deserialize, Serialize};
 
 use crate::booth::mirror::AppMode;
-use crate::booth::settings::{BoothSettings, ValidationIssue, MAX_TEXT_CHARS};
+use super::theme::EventTheme;
+use crate::booth::settings::{BoothSettings, ThemeSource, ValidationIssue, MAX_SHOT_DELAY_MS, MAX_TEXT_CHARS, PHOTO_SLIDE_SECONDS, PRINT_SHOW_SECONDS};
 use crate::media::settings::{MAX_VIDEO_SECONDS, MIN_VIDEO_SECONDS};
 use crate::media::Experience;
 
 pub const MAX_NAME_CHARS: usize = 80;
 pub const MAX_LIMIT: u32 = 1_000_000;
+pub const EVENT_TYPES: [&str; 6] = ["casamiento", "quinceanos", "cumpleanos", "egresados", "empresa", "otro"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -63,6 +65,12 @@ pub struct EventOverrides {
     pub branding: Branding,
     /// What gets uploaded to Drive for this event.
     pub upload: UploadOverrides,
+    pub start_text: Option<String>,
+    pub print_show_seconds: Option<u32>,
+    pub photo_slide_seconds: Option<u32>,
+    pub session_video: Option<bool>,
+    pub theme_source: Option<ThemeSource>,
+    pub delay_between_shots_ms: Option<u32>,
 }
 
 /// Per-event Drive upload choices; `None` means the default (strips on, everything else off).
@@ -73,6 +81,7 @@ pub struct UploadOverrides {
     pub raw_photos: Option<bool>,
     /// Videos and GIFs.
     pub media: Option<bool>,
+    pub session_video: Option<bool>,
 }
 
 /// Resolved upload choices for an event.
@@ -81,6 +90,7 @@ pub struct UploadPolicy {
     pub strips: bool,
     pub raw_photos: bool,
     pub media: bool,
+    pub session_video: bool,
 }
 
 impl EventOverrides {
@@ -90,8 +100,75 @@ impl EventOverrides {
             raw_photos: self.upload.raw_photos.unwrap_or(false),
             // Clips are the product of a clip event, so they are delivered unless the operator opts out.
             media: self.upload.media.unwrap_or(self.experience.is_some_and(|e| e != Experience::Strip)),
+            session_video: self.upload.session_video.unwrap_or(true),
         }
     }
+
+    /// Applies a partial JSON patch: absent keys are kept, `null` clears, `branding` and `upload` merge key by key.
+    /// Unknown keys, wrong types and out-of-range results are rejected.
+    pub fn patched(&self, patch: &serde_json::Value) -> Result<EventOverrides, Vec<ValidationIssue>> {
+        let invalid = |message: String| vec![ValidationIssue { field: "patch", message }];
+        let mut merged = serde_json::to_value(self).map_err(|e| invalid(e.to_string()))?;
+        merge(&mut merged, patch).map_err(invalid)?;
+        let out: EventOverrides = serde_json::from_value(merged).map_err(|e| invalid(e.to_string()))?;
+        let mut issues = Vec::new();
+        out.validate_into(&mut issues);
+        if issues.is_empty() { Ok(out) } else { Err(issues) }
+    }
+
+    fn validate_into(&self, issues: &mut Vec<ValidationIssue>) {
+        let mut bad = |field: &'static str, message: &str| issues.push(ValidationIssue { field, message: message.into() });
+        if self.shots_per_session.is_some_and(|v| !(1..=8).contains(&v)) {
+            bad("shotsPerSession", "must be between 1 and 8");
+        }
+        if self.countdown_seconds.is_some_and(|v| !(1..=10).contains(&v)) {
+            bad("countdownSeconds", "must be between 1 and 10");
+        }
+        if self.copies.is_some_and(|v| !(1..=10).contains(&v)) {
+            bad("copies", "must be between 1 and 10");
+        }
+        if self.video_seconds.is_some_and(|v| !(MIN_VIDEO_SECONDS..=MAX_VIDEO_SECONDS).contains(&v)) {
+            bad("videoSeconds", "must be between 3 and 30");
+        }
+        if self.print_show_seconds.is_some_and(|v| !PRINT_SHOW_SECONDS.contains(&v)) {
+            bad("printShowSeconds", "must be between 5 and 120");
+        }
+        if self.photo_slide_seconds.is_some_and(|v| !PHOTO_SLIDE_SECONDS.contains(&v)) {
+            bad("photoSlideSeconds", "must be between 2 and 15");
+        }
+        if self.delay_between_shots_ms.is_some_and(|v| v > MAX_SHOT_DELAY_MS) {
+            bad("delayBetweenShotsMs", "must be at most 10000");
+        }
+        for (field, value) in [
+            ("startText", &self.start_text),
+            ("welcomeText", &self.welcome_text),
+            ("thanksText", &self.thanks_text),
+            ("phoneText", &self.phone_text),
+            ("brandingTitle", &self.branding.title),
+        ] {
+            if value.as_deref().is_some_and(|t| chars(t) > MAX_TEXT_CHARS) {
+                bad(field, "too long");
+            }
+        }
+        if self.branding.accent_color.as_deref().is_some_and(|c| !is_hex_color(c)) {
+            bad("brandingAccentColor", "must be #RRGGBB");
+        }
+    }
+}
+
+/// Recursive object merge limited to the keys `target` already has (every override serializes, `null` included).
+fn merge(target: &mut serde_json::Value, patch: &serde_json::Value) -> Result<(), String> {
+    let (Some(target), Some(patch)) = (target.as_object_mut(), patch.as_object()) else {
+        return Err("must be an object".into());
+    };
+    for (key, value) in patch {
+        match target.get_mut(key) {
+            None => return Err(format!("unknown field {key}")),
+            Some(slot) if slot.is_object() => merge(slot, value).map_err(|e| format!("{key}: {e}"))?,
+            Some(slot) => *slot = value.clone(),
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -116,6 +193,10 @@ pub struct Event {
     /// Drive folder reference; filled by a later slice.
     pub drive_folder_id: Option<String>,
     pub drive_folder_url: Option<String>,
+    /// One of [`EVENT_TYPES`].
+    pub event_type: Option<String>,
+    /// Guest screen colors derived from the assigned design.
+    pub theme: Option<EventTheme>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -132,6 +213,7 @@ pub struct EventInput {
     pub max_prints: Option<u32>,
     pub max_sessions: Option<u32>,
     pub hard_stop_at: Option<i64>,
+    pub event_type: Option<String>,
 }
 
 fn chars(s: &str) -> usize {
@@ -175,6 +257,9 @@ impl EventInput {
         if self.layout_id.trim().is_empty() {
             bad("layoutId", "is required");
         }
+        if self.event_type.as_deref().is_some_and(|t| !EVENT_TYPES.contains(&t)) {
+            bad("eventType", "unknown event type");
+        }
         let starts = self.starts_at.as_deref().map(|s| (s, normalize_local_datetime(s)));
         let ends = self.ends_at.as_deref().map(|s| (s, normalize_local_datetime(s)));
         if matches!(starts, Some((_, None))) {
@@ -188,27 +273,8 @@ impl EventInput {
                 bad("endsAt", "must not be before the start");
             }
         }
-        let o = &self.overrides;
-        if o.shots_per_session.is_some_and(|v| !(1..=8).contains(&v)) {
-            bad("shotsPerSession", "must be between 1 and 8");
-        }
-        if o.countdown_seconds.is_some_and(|v| !(1..=10).contains(&v)) {
-            bad("countdownSeconds", "must be between 1 and 10");
-        }
-        if o.copies.is_some_and(|v| !(1..=10).contains(&v)) {
-            bad("copies", "must be between 1 and 10");
-        }
-        if o.video_seconds.is_some_and(|v| !(MIN_VIDEO_SECONDS..=MAX_VIDEO_SECONDS).contains(&v)) {
-            bad("videoSeconds", "must be between 3 and 30");
-        }
-        for (field, value) in [("welcomeText", &o.welcome_text), ("thanksText", &o.thanks_text), ("phoneText", &o.phone_text), ("brandingTitle", &o.branding.title)] {
-            if value.as_deref().is_some_and(|t| chars(t) > MAX_TEXT_CHARS) {
-                bad(field, "too long");
-            }
-        }
-        if o.branding.accent_color.as_deref().is_some_and(|c| !is_hex_color(c)) {
-            bad("brandingAccentColor", "must be #RRGGBB");
-        }
+        self.overrides.validate_into(&mut issues);
+        let mut bad = |field: &'static str, message: &str| issues.push(ValidationIssue { field, message: message.into() });
         if self.max_prints.is_some_and(|v| !(1..=MAX_LIMIT).contains(&v)) {
             bad("maxPrints", "must be between 1 and 1000000");
         }
@@ -232,13 +298,25 @@ pub struct EffectiveSettings {
     pub event_name: Option<String>,
     pub phone_text: String,
     pub branding: Branding,
+    pub event_type: Option<String>,
+    pub design_remote_id: Option<String>,
+    pub theme: Option<EventTheme>,
 }
 
 /// Pure merge: every override that is `Some` wins over the global value.
 pub fn effective_settings(global: &BoothSettings, event: Option<&Event>) -> EffectiveSettings {
     let mut s = global.clone();
     let Some(ev) = event else {
-        return EffectiveSettings { settings: s, event_id: None, event_name: None, phone_text: String::new(), branding: Branding::default() };
+        return EffectiveSettings {
+            settings: s,
+            event_id: None,
+            event_name: None,
+            phone_text: String::new(),
+            branding: Branding::default(),
+            event_type: None,
+            design_remote_id: None,
+            theme: None,
+        };
     };
     let o = &ev.overrides;
     if !ev.layout_id.trim().is_empty() {
@@ -268,12 +346,33 @@ pub fn effective_settings(global: &BoothSettings, event: Option<&Event>) -> Effe
     if let Some(v) = &o.thanks_text {
         s.thanks_text = v.clone();
     }
+    if let Some(v) = &o.start_text {
+        s.start_text = v.clone();
+    }
+    if let Some(v) = o.print_show_seconds {
+        s.print_show_seconds = v;
+    }
+    if let Some(v) = o.photo_slide_seconds {
+        s.photo_slide_seconds = v;
+    }
+    if let Some(v) = o.session_video {
+        s.session_video = v;
+    }
+    if let Some(v) = o.theme_source {
+        s.theme_source = v;
+    }
+    if let Some(v) = o.delay_between_shots_ms {
+        s.delay_between_shots_ms = v;
+    }
     EffectiveSettings {
         settings: s,
         event_id: Some(ev.id),
         event_name: Some(ev.name.clone()),
         phone_text: o.phone_text.clone().unwrap_or_default(),
         branding: o.branding.clone(),
+        event_type: ev.event_type.clone(),
+        design_remote_id: ev.design_remote_id.clone(),
+        theme: ev.theme.clone(),
     }
 }
 
@@ -299,6 +398,8 @@ mod tests {
             layout_id: layout_id.into(),
             design_remote_id: None,
             design_overlay_path: None,
+            event_type: None,
+            theme: None,
             overrides,
             max_prints: None,
             max_sessions: None,
@@ -409,6 +510,51 @@ mod tests {
         assert_eq!(v["countdownSeconds"], 3);
         assert_eq!(v["eventId"], serde_json::Value::Null);
         assert_eq!(v["phoneText"], "");
+    }
+
+    #[test]
+    fn the_new_guest_flow_overrides_win_over_the_global_ones() {
+        let o: EventOverrides = serde_json::from_str(
+            r#"{"startText":"Dale","printShowSeconds":20,"photoSlideSeconds":3,"sessionVideo":false,"themeSource":"veko","delayBetweenShotsMs":500}"#,
+        )
+        .unwrap();
+        let mut ev = event(o, "10X15-1");
+        ev.event_type = Some("casamiento".into());
+        ev.design_remote_id = Some("d1".into());
+        ev.theme = Some(EventTheme::veko());
+        let e = effective_settings(&BoothSettings::default(), Some(&ev));
+        let s = &e.settings;
+        assert_eq!((s.start_text.as_str(), s.print_show_seconds, s.photo_slide_seconds, s.delay_between_shots_ms), ("Dale", 20, 3, 500));
+        assert_eq!((s.session_video, s.theme_source), (false, ThemeSource::Veko));
+        assert_eq!((e.event_type.as_deref(), e.design_remote_id.as_deref(), e.theme), (Some("casamiento"), Some("d1"), Some(EventTheme::veko())));
+        let none = effective_settings(&BoothSettings::default(), None);
+        assert_eq!((none.event_type, none.design_remote_id, none.theme), (None, None, None));
+    }
+
+    #[test]
+    fn session_video_upload_defaults_to_on() {
+        assert!(EventOverrides::default().upload_policy().session_video);
+        let off: EventOverrides = serde_json::from_str(r#"{"upload":{"sessionVideo":false}}"#).unwrap();
+        assert!(!off.upload_policy().session_video);
+    }
+
+    #[test]
+    fn rejects_bad_guest_flow_overrides_and_unknown_event_types() {
+        let i = EventInput {
+            event_type: Some("bautismo".into()),
+            overrides: EventOverrides {
+                start_text: Some("x".repeat(81)),
+                print_show_seconds: Some(4),
+                photo_slide_seconds: Some(16),
+                delay_between_shots_ms: Some(10_001),
+                ..Default::default()
+            },
+            ..input()
+        };
+        assert_eq!(fields(&i), vec!["eventType", "printShowSeconds", "photoSlideSeconds", "delayBetweenShotsMs", "startText"]);
+        for t in EVENT_TYPES {
+            assert!(EventInput { event_type: Some(t.into()), ..input() }.validate().is_ok(), "{t}");
+        }
     }
 
     #[test]

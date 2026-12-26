@@ -16,6 +16,7 @@ use super::csv::{Cell, CsvWriter};
 use super::limits::{self, LimitCode};
 use super::model::{effective_settings, EffectiveSettings, Event, EventInput, EventOverrides, EventStatus};
 use super::stats::{self, Scope, Stats, DEFAULT_PAPER_ROLL_SIZE, SETTING_PAPER_ROLL_SIZE};
+use super::theme::EventTheme;
 use crate::booth::settings::{self, ValidationIssue};
 use crate::db::Db;
 use crate::printing::queue::Clock;
@@ -89,7 +90,7 @@ pub struct EventSummary {
 }
 
 const COLS: &str = "id, name, client_name, starts_at, ends_at, layout_id, design_remote_id, design_overlay_path, overrides, \
-                    max_prints, max_sessions, hard_stop_at, status, drive_folder_id, created_at, updated_at, drive_folder_url";
+                    max_prints, max_sessions, hard_stop_at, status, drive_folder_id, created_at, updated_at, drive_folder_url, event_type, theme";
 
 fn event_from_row(r: &Row<'_>) -> rusqlite::Result<Event> {
     let overrides: String = r.get(8)?;
@@ -111,6 +112,8 @@ fn event_from_row(r: &Row<'_>) -> rusqlite::Result<Event> {
         created_at: r.get(14)?,
         updated_at: r.get(15)?,
         drive_folder_url: r.get(16)?,
+        event_type: r.get(17)?,
+        theme: r.get::<_, Option<String>>(18)?.and_then(|t| serde_json::from_str::<EventTheme>(&t).ok()).filter(|t| t.validate().is_ok()),
     })
 }
 
@@ -138,8 +141,8 @@ impl EventService {
         input.validate().map_err(EventError::Invalid)?;
         let conn = self.db.conn();
         conn.execute(
-            "INSERT INTO events (name, client_name, starts_at, ends_at, layout_id, overrides, max_prints, max_sessions, hard_stop_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO events (name, client_name, starts_at, ends_at, layout_id, overrides, max_prints, max_sessions, hard_stop_at, event_type)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 input.name.trim(),
                 input.client_name.trim(),
@@ -149,7 +152,8 @@ impl EventService {
                 serde_json::to_string(&input.overrides)?,
                 input.max_prints,
                 input.max_sessions,
-                input.hard_stop_at
+                input.hard_stop_at,
+                input.event_type
             ],
         )?;
         get_event(&conn, conn.last_insert_rowid())
@@ -165,7 +169,7 @@ impl EventService {
         }
         conn.execute(
             "UPDATE events SET name=?2, client_name=?3, starts_at=?4, ends_at=?5, layout_id=?6, overrides=?7,
-                    max_prints=?8, max_sessions=?9, hard_stop_at=?10, updated_at=datetime('now')
+                    max_prints=?8, max_sessions=?9, hard_stop_at=?10, event_type=?11, updated_at=datetime('now')
              WHERE id=?1",
             params![
                 id,
@@ -177,13 +181,43 @@ impl EventService {
                 serde_json::to_string(&input.overrides)?,
                 input.max_prints,
                 input.max_sessions,
-                input.hard_stop_at
+                input.hard_stop_at,
+                input.event_type
             ],
         )?;
         get_event(&conn, id)
     }
 
+    /// Merges a partial overrides patch under the connection lock, so concurrent quick settings never lose
+    /// each other's changes. Allowed on draft and active events.
+    pub fn update_overrides(&self, id: i64, patch: &serde_json::Value) -> Result<Event, EventError> {
+        let conn = self.db.conn();
+        let current = get_event(&conn, id)?;
+        if current.status == EventStatus::Closed {
+            return Err(EventError::InvalidStatus { id, status: "closed", action: "be edited" });
+        }
+        let overrides = current.overrides.patched(patch).map_err(EventError::Invalid)?;
+        conn.execute("UPDATE events SET overrides=?2, updated_at=datetime('now') WHERE id=?1", params![id, serde_json::to_string(&overrides)?])?;
+        get_event(&conn, id)
+    }
+
+    /// Stores (or clears) the event's guest screen colors.
+    pub fn set_theme(&self, id: i64, theme: Option<&EventTheme>) -> Result<Event, EventError> {
+        if let Some(t) = theme {
+            t.validate().map_err(EventError::Invalid)?;
+        }
+        let conn = self.db.conn();
+        let current = get_event(&conn, id)?;
+        if current.status == EventStatus::Closed {
+            return Err(EventError::InvalidStatus { id, status: "closed", action: "change its theme" });
+        }
+        let json = theme.map(serde_json::to_string).transpose()?;
+        conn.execute("UPDATE events SET theme=?2, updated_at=datetime('now') WHERE id=?1", params![id, json])?;
+        get_event(&conn, id)
+    }
+
     /// Assigns (or clears) the event's platform design and its cached overlay path. Closed events are history.
+    /// A different design drops the stored theme, which was derived from the previous one.
     pub fn set_design(&self, id: i64, remote_id: Option<&str>, overlay_path: Option<&str>) -> Result<Event, EventError> {
         let conn = self.db.conn();
         let current = get_event(&conn, id)?;
@@ -191,7 +225,8 @@ impl EventService {
             return Err(EventError::InvalidStatus { id, status: "closed", action: "change its design" });
         }
         conn.execute(
-            "UPDATE events SET design_remote_id=?2, design_overlay_path=?3, updated_at=datetime('now') WHERE id=?1",
+            "UPDATE events SET theme = CASE WHEN design_remote_id IS ?2 THEN theme END,
+                    design_remote_id=?2, design_overlay_path=?3, updated_at=datetime('now') WHERE id=?1",
             params![id, remote_id, overlay_path],
         )?;
         get_event(&conn, id)
@@ -540,6 +575,65 @@ mod tests {
         f.svc.set_design(a.id, Some("d1"), Some("p")).unwrap();
         let ev = f.svc.update(a.id, &input("A2")).unwrap();
         assert_eq!(ev.design_remote_id.as_deref(), Some("d1"));
+    }
+
+    #[test]
+    fn event_type_and_theme_roundtrip_and_a_design_change_drops_the_theme() {
+        let f = fx();
+        let a = f.svc.create(&EventInput { event_type: Some("empresa".into()), ..input("A") }).unwrap();
+        assert_eq!((a.event_type.as_deref(), a.theme), (Some("empresa"), None));
+        assert_eq!(f.svc.update(a.id, &input("A")).unwrap().event_type, None);
+
+        f.svc.set_design(a.id, Some("d1"), Some("p")).unwrap();
+        let themed = f.svc.set_theme(a.id, Some(&EventTheme::veko())).unwrap();
+        assert_eq!(themed.theme, Some(EventTheme::veko()));
+        assert_eq!(f.svc.set_design(a.id, Some("d1"), Some("p2")).unwrap().theme, Some(EventTheme::veko()), "same design keeps it");
+        assert_eq!(f.svc.set_design(a.id, Some("d2"), Some("p")).unwrap().theme, None);
+
+        let unreadable = EventTheme { ink: "#b80d1a".into(), ..EventTheme::veko() };
+        assert!(matches!(f.svc.set_theme(a.id, Some(&unreadable)), Err(EventError::Invalid(_))));
+        f.db.conn().execute("UPDATE events SET theme='junk' WHERE id=?1", [a.id]).unwrap();
+        assert_eq!(f.svc.get(a.id).unwrap().theme, None, "a corrupt theme never breaks the event");
+    }
+
+    #[test]
+    fn update_overrides_merges_a_partial_patch_on_an_active_event() {
+        let f = fx();
+        let stored = EventOverrides {
+            copies: Some(2),
+            welcome_text: Some("hola".into()),
+            branding: Branding { title: Some("Boda".into()), accent_color: None },
+            ..Default::default()
+        };
+        let a = f.svc.create(&EventInput { overrides: stored, ..input("A") }).unwrap();
+        f.svc.activate(a.id).unwrap();
+        let patch = serde_json::json!({"countdownSeconds": 5, "welcomeText": null, "branding": {"accentColor": "#112233"}, "upload": {"sessionVideo": false}});
+        let o = f.svc.update_overrides(a.id, &patch).unwrap().overrides;
+        assert_eq!((o.copies, o.countdown_seconds, o.welcome_text.as_deref()), (Some(2), Some(5), None), "absent keeps, null clears");
+        assert_eq!((o.branding.title.as_deref(), o.branding.accent_color.as_deref()), (Some("Boda"), Some("#112233")));
+        assert_eq!(o.upload.session_video, Some(false));
+        assert_eq!(f.svc.effective_settings().unwrap().settings.countdown_seconds, 5);
+    }
+
+    #[test]
+    fn update_overrides_rejects_bad_patches_without_writing() {
+        let f = fx();
+        let a = f.svc.create(&input("A")).unwrap();
+        for patch in [
+            serde_json::json!({"countdownSeconds": 99}),
+            serde_json::json!({"countdownSeconds": "3"}),
+            serde_json::json!({"nope": 1}),
+            serde_json::json!({"upload": {"nope": true}}),
+            serde_json::json!({"branding": null}),
+            serde_json::json!([1]),
+        ] {
+            assert!(matches!(f.svc.update_overrides(a.id, &patch), Err(EventError::Invalid(_))), "{patch}");
+        }
+        assert_eq!(f.svc.get(a.id).unwrap().overrides, EventOverrides::default());
+        assert!(matches!(f.svc.update_overrides(999, &serde_json::json!({})), Err(EventError::NotFound(999))));
+        f.svc.activate(a.id).unwrap();
+        f.svc.close(a.id, 0).unwrap();
+        assert!(matches!(f.svc.update_overrides(a.id, &serde_json::json!({})), Err(EventError::InvalidStatus { .. })));
     }
 
     #[test]
