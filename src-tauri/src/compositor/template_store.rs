@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
 use base64::Engine;
+use image::codecs::jpeg::JpegEncoder;
 use image::{imageops, DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbImage, RgbaImage};
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
@@ -15,7 +16,7 @@ use sha2::{Digest, Sha256};
 use super::grading::Grading;
 use super::render::{resize_rgba, ComposeError, ComposeResult, Photo};
 use super::template::{default_template, LayerKind, TemplateDoc, TemplateIssue};
-use super::template_render::{contain, render_sheet, TemplateAssets};
+use super::template_render::{contain, render_sheet, TemplateAssets, MAX_BITMAP};
 use crate::db::{Db, DbError};
 
 pub const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
@@ -152,6 +153,24 @@ fn decode(bytes: &[u8]) -> Result<(RgbaImage, ImageFormat), TemplateError> {
     Ok((img.into_rgba8(), format))
 }
 
+/// Downscales a picture no layer could use at full size, so every stored asset decodes within the bitmap cache.
+/// `None` when it already fits. Keeps the format (and so the alpha of a PNG).
+fn fit_for_rendering(img: &RgbaImage, format: ImageFormat) -> Result<Option<(Vec<u8>, (u32, u32))>, TemplateError> {
+    let max = MAX_BITMAP as u32;
+    if img.width() <= max && img.height() <= max {
+        return Ok(None);
+    }
+    let (w, h) = contain(img.dimensions(), (max, max));
+    let small = DynamicImage::ImageRgba8(resize_rgba(img, w, h)?);
+    let mut out = Vec::new();
+    if format == ImageFormat::Jpeg {
+        small.into_rgb8().write_with_encoder(JpegEncoder::new_with_quality(&mut out, 95)).map_err(image_error)?;
+    } else {
+        small.write_to(&mut Cursor::new(&mut out), format).map_err(image_error)?;
+    }
+    Ok(Some((out, (w, h))))
+}
+
 /// A design drawn for the whole two-strip sheet (aspect nearer 2:3 than 1:3) contributes its left half, which
 /// is what the built-in layouts print on the left strip.
 fn is_sheet_shaped(w: u32, h: u32) -> bool {
@@ -263,7 +282,12 @@ impl TemplateStore {
             return Err(TemplateError::TooLarge);
         }
         let (img, format) = decode(bytes)?;
+        // Content identity is the file the operator picked, whatever gets stored.
         let sha = hex(&Sha256::digest(bytes));
+        let fitted = fit_for_rendering(&img, format)?;
+        let (width, height) = fitted.as_ref().map_or_else(|| img.dimensions(), |f| f.1);
+        drop(img);
+        let stored = fitted.as_ref().map_or(bytes, |f| f.0.as_slice());
         let _files = lock(&self.files);
         self.require_event(event_id)?;
         // The row of this event first, else any row already holding the same content.
@@ -285,10 +309,9 @@ impl TemplateStore {
         if !path.is_file() {
             std::fs::create_dir_all(&self.dir)?;
             let tmp = path.with_extension("part");
-            std::fs::write(&tmp, bytes)?;
+            std::fs::write(&tmp, stored)?;
             std::fs::rename(&tmp, &path)?;
         }
-        let (width, height) = img.dimensions();
         if let Some((id, owner, _)) = same
             && owner == event_id
         {
@@ -313,6 +336,20 @@ impl TemplateStore {
             )
             .optional()?;
         file.map(|f| self.dir.join(f)).ok_or_else(|| TemplateError::UnknownAsset(asset_id.to_string()))
+    }
+
+    /// File and pixel size of an asset of this event.
+    fn sized_asset(&self, asset_id: &str, event_id: i64) -> Result<(PathBuf, (u32, u32)), TemplateError> {
+        let row: Option<(String, u32, u32)> = self
+            .db
+            .conn()
+            .query_row(
+                "SELECT path, width, height FROM template_assets WHERE id = ?1 AND event_id = ?2",
+                params![asset_id, event_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        row.map(|(f, w, h)| (self.dir.join(f), (w, h))).ok_or_else(|| TemplateError::UnknownAsset(asset_id.to_string()))
     }
 
     pub fn asset_data_url(&self, asset_id: &str) -> Result<String, TemplateError> {
@@ -409,10 +446,10 @@ impl TemplateAssets for EventAssets<'_> {
 
     fn image(&self, asset_id: &str, max_w: u32, max_h: u32) -> ComposeResult<Arc<RgbaImage>> {
         let failed = |e: TemplateError| ComposeError::Image(e.to_string());
-        let path = self.store.asset_path(asset_id, Some(self.event_id)).map_err(failed)?;
+        let (path, dimensions) = self.store.sized_asset(asset_id, self.event_id).map_err(failed)?;
         let load = |bytes: Vec<u8>| decode(&bytes).map(|d| d.0);
-        let source = self.store.cached(&path, None, &load).map_err(failed)?;
-        let size = contain(source.dimensions(), (max_w, max_h));
+        // Known from the row, so a cached resize never needs its source decoded.
+        let size = contain(dimensions, (max_w, max_h));
         self.store.cached(&path, Some(size), &load).map_err(failed)
     }
 }
@@ -501,6 +538,36 @@ mod tests {
         assert!(store.asset_data_url(&a.asset_id).unwrap().starts_with("data:image/png;base64,"));
         assert!(store.asset_data_url(&b.asset_id).unwrap().starts_with("data:image/jpeg;base64,"));
         assert!(matches!(store.asset_data_url("../x"), Err(TemplateError::UnknownAsset(_))));
+    }
+
+    #[test]
+    fn oversized_sides_are_downscaled_at_import_keeping_alpha_and_format() {
+        let (_d, _db, store) = setup();
+        let wide = png(5000, 100, [0, 255, 0, 128]);
+        let a = store.import_image(1, "w", &wide).unwrap();
+        assert_eq!((a.width, a.height), (4096, 82));
+        let path = store.asset_path(&a.asset_id, Some(1)).unwrap();
+        let stored = image::open(&path).unwrap().to_rgba8();
+        assert_eq!(stored.dimensions(), (4096, 82));
+        assert_eq!(stored.get_pixel(2000, 40).0, [0, 255, 0, 128]);
+        assert_eq!(store.import_image(1, "again", &wide).unwrap(), a, "still deduped by the original content");
+        let tall = encode(RgbImage::from_pixel(10, 8192, Rgb([200, 0, 0])).into(), ImageFormat::Jpeg);
+        let b = store.import_image(1, "t", &tall).unwrap();
+        assert_eq!((b.width, b.height), (5, 4096));
+        let path = store.asset_path(&b.asset_id, Some(1)).unwrap();
+        assert_eq!(image::guess_format(&std::fs::read(path).unwrap()).unwrap(), ImageFormat::Jpeg);
+    }
+
+    #[test]
+    fn a_cached_layer_bitmap_is_served_without_decoding_its_source() {
+        let (_d, _db, store) = setup();
+        let a = store.import_image(1, "a", &png(400, 400, [1, 2, 3, 255])).unwrap();
+        let assets = EventAssets { store: &store, event_id: 1, overlay: None };
+        let first = assets.image(&a.asset_id, 100, 100).unwrap();
+        // As when the source is too large for the cache: only the resized copy stays.
+        lock(&store.cache).entries.retain(|k, _| k.size.is_some());
+        assert_eq!(assets.image(&a.asset_id, 100, 100).unwrap(), first);
+        assert!(lock(&store.cache).entries.keys().all(|k| k.size.is_some()), "the source was decoded again");
     }
 
     #[test]

@@ -20,7 +20,7 @@ pub trait TemplateAssets {
 }
 
 /// Largest layer bitmap side; bigger layers are rendered smaller and scaled up while compositing.
-const MAX_BITMAP: f64 = 4096.0;
+pub(crate) const MAX_BITMAP: f64 = 4096.0;
 
 /// Largest size with the aspect of `(w, h)` that fits in `(max_w, max_h)`.
 pub fn contain((w, h): (u32, u32), (max_w, max_h): (u32, u32)) -> (u32, u32) {
