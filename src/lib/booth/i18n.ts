@@ -1,6 +1,8 @@
 /** Minimal typed dictionary. Spanish (voseo) is the default; English mirrors every key. */
+import * as editor from "./i18n.editor";
 
 const es = {
+  ...editor.es,
   // Idle
   startCta: "Tocá para empezar",
   idleHint: "¡Sacate unas fotos y llevate el recuerdo!",
@@ -495,6 +497,7 @@ const es = {
 export type TKey = keyof typeof es;
 
 const en: Record<TKey, string> = {
+  ...editor.en,
   startCta: "Touch to start",
   idleHint: "Take some photos and keep the memory!",
   cameraUnavailable: "The booth is unavailable right now",
