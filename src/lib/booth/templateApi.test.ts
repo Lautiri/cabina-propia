@@ -25,9 +25,13 @@ describe("template commands", () => {
     expect(invoke).toHaveBeenCalledWith(command, args);
   });
 
-  it("returns the preview JPEG as bytes", async () => {
-    invoke.mockResolvedValue(new Uint8Array([255, 216]).buffer);
-    expect(await api.renderEventTemplatePreview(3, doc)).toEqual(new Uint8Array([255, 216]));
+  it.each([
+    ["a number array", [255, 216]],
+    ["an ArrayBuffer", new Uint8Array([255, 216]).buffer],
+  ])("turns %s preview into a JPEG blob", async (_name, payload) => {
+    invoke.mockResolvedValue(payload);
+    const blob = await api.renderEventTemplatePreview(3, doc);
+    expect([blob.type, blob.size]).toEqual(["image/jpeg", 2]);
     expect(invoke).toHaveBeenCalledWith("render_event_template_preview", { eventId: 3, doc });
   });
 });

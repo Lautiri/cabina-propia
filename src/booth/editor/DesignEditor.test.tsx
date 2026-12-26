@@ -6,15 +6,15 @@ import { emptyForm, formToInput, type EventRecord } from "../../lib/booth/events
 import { defaultTemplate, type TemplateDoc } from "../../lib/booth/template";
 
 const api = vi.hoisted(() => ({
-  getTemplate: vi.fn(),
-  saveTemplate: vi.fn(),
-  resetTemplate: vi.fn(),
-  importImage: vi.fn(),
+  getEventTemplate: vi.fn(),
+  saveEventTemplate: vi.fn(),
+  resetEventTemplate: vi.fn(),
+  importTemplateImage: vi.fn(),
   getTemplateAsset: vi.fn(),
-  getOverlay: vi.fn(),
-  renderPreview: vi.fn(),
+  getEventOverlay: vi.fn(),
+  renderEventTemplatePreview: vi.fn(),
 }));
-vi.mock("../../lib/editor/api", () => api);
+vi.mock("../../lib/booth/templateApi", () => api);
 
 import { DesignEditor } from "./DesignEditor";
 
@@ -34,13 +34,13 @@ const event: EventRecord = {
 };
 
 beforeEach(() => {
-  api.getTemplate.mockReset().mockResolvedValue({ doc: defaultTemplate(), saved: false });
-  api.saveTemplate.mockReset().mockImplementation(async (_id: number, doc: TemplateDoc) => structuredClone(doc));
-  api.resetTemplate.mockReset().mockResolvedValue(undefined);
-  api.importImage.mockReset().mockResolvedValue({ assetId: "a1", width: 1000, height: 500 });
+  api.getEventTemplate.mockReset().mockResolvedValue({ doc: defaultTemplate(), saved: false });
+  api.saveEventTemplate.mockReset().mockImplementation(async (_id: number, doc: TemplateDoc) => structuredClone(doc));
+  api.resetEventTemplate.mockReset().mockResolvedValue(undefined);
+  api.importTemplateImage.mockReset().mockResolvedValue({ assetId: "a1", width: 1000, height: 500 });
   api.getTemplateAsset.mockReset().mockResolvedValue("data:image/png;base64,AA==");
-  api.getOverlay.mockReset().mockResolvedValue("data:image/png;base64,BB==");
-  api.renderPreview.mockReset().mockResolvedValue(new Blob(["x"], { type: "image/jpeg" }));
+  api.getEventOverlay.mockReset().mockResolvedValue("data:image/png;base64,BB==");
+  api.renderEventTemplatePreview.mockReset().mockResolvedValue(new Blob(["x"], { type: "image/jpeg" }));
   URL.createObjectURL = vi.fn(() => "blob:preview");
   URL.revokeObjectURL = vi.fn();
 });
@@ -63,8 +63,8 @@ const photoLabel = (n: number) => t("edPhotoBox", { n });
 
 async function saved() {
   click(t("edSave"));
-  await waitFor(() => expect(api.saveTemplate).toHaveBeenCalled());
-  return api.saveTemplate.mock.calls.slice(-1)[0][1] as TemplateDoc;
+  await waitFor(() => expect(api.saveEventTemplate).toHaveBeenCalled());
+  return api.saveEventTemplate.mock.calls.slice(-1)[0][1] as TemplateDoc;
 }
 const layerOf = (doc: TemplateDoc, id: string) => doc.layers.find((l) => l.id === id)!;
 
@@ -86,7 +86,7 @@ describe("DesignEditor", () => {
   });
 
   it("offers a retry when the template cannot be loaded", async () => {
-    api.getTemplate.mockRejectedValueOnce("disk error");
+    api.getEventTemplate.mockRejectedValueOnce("disk error");
     render(<DesignEditor t={t} event={event} onClose={() => undefined} onSaved={() => undefined} />);
     expect((await screen.findByRole("alert")).textContent).toContain("disk error");
     click(t("errRetry"));
@@ -94,7 +94,7 @@ describe("DesignEditor", () => {
   });
 
   it("keeps working without the design overlay and lets the operator retry it", async () => {
-    api.getOverlay.mockRejectedValueOnce("nope");
+    api.getEventOverlay.mockRejectedValueOnce("nope");
     await open();
     expect(screen.getByText(t("edOverlayError"))).toBeTruthy();
     click(t("errRetry"));
@@ -215,7 +215,7 @@ describe("DesignEditor", () => {
     const file = new File([new Uint8Array([1, 2, 3])], "logo.png", { type: "image/png" });
     fireEvent.change(screen.getByLabelText(t("edImageFile")), { target: { files: [file] } });
     await screen.findAllByText("logo.png");
-    expect(api.importImage).toHaveBeenCalledWith(7, "logo.png", new Uint8Array([1, 2, 3]));
+    expect(api.importTemplateImage).toHaveBeenCalledWith(7, "logo.png", new Uint8Array([1, 2, 3]));
     expect((await saved()).layers.slice(-1)[0]).toMatchObject({ type: "image", assetId: "a1", w: 320, h: 160 });
   });
 
@@ -224,7 +224,7 @@ describe("DesignEditor", () => {
     const stage = screen.getByTestId("stage");
     fireEvent.drop(stage, { dataTransfer: { files: [new File(["x"], "a.txt", { type: "text/plain" })] } });
     expect((await screen.findByRole("alert")).textContent).toContain(t("edErrImageType"));
-    expect(api.importImage).not.toHaveBeenCalled();
+    expect(api.importTemplateImage).not.toHaveBeenCalled();
     fireEvent.drop(stage, { dataTransfer: { files: [new File(["x"], "a.jpg", { type: "image/jpeg" })] } });
     await screen.findAllByText("a.jpg");
   });
@@ -234,12 +234,12 @@ describe("DesignEditor", () => {
     for (const n of [1, 2, 3]) click(t("edHide", { name: photoLabel(n) }));
     click(t("edSave"));
     expect((await screen.findByRole("alert")).textContent).toContain(t("edErrNoPhoto"));
-    expect(api.saveTemplate).not.toHaveBeenCalled();
+    expect(api.saveEventTemplate).not.toHaveBeenCalled();
   });
 
   it("saves, reports it, and shows backend errors", async () => {
     const { onSaved } = await open();
-    api.saveTemplate.mockRejectedValueOnce("database locked");
+    api.saveEventTemplate.mockRejectedValueOnce("database locked");
     click(t("edAddText"));
     click(t("edSave"));
     expect((await screen.findByRole("alert")).textContent).toContain("database locked");
@@ -254,7 +254,7 @@ describe("DesignEditor", () => {
     view.rerender(<DesignEditor t={makeT("es")} event={{ ...event }} onClose={view.onClose} onSaved={view.onSaved} />);
     await screen.findByRole("button", { name: t("edSave") });
     expect(panel().getAllByRole("listitem")).toHaveLength(6);
-    expect(api.getTemplate).toHaveBeenCalledTimes(1);
+    expect(api.getEventTemplate).toHaveBeenCalledTimes(1);
   });
 
   it("closes right away when clean", async () => {
@@ -273,18 +273,20 @@ describe("DesignEditor", () => {
     click(t("edBack"));
     click(t("edSaveAndLeave"));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(api.saveTemplate).toHaveBeenCalled();
+    expect(api.saveEventTemplate).toHaveBeenCalled();
   });
 
   it("returns to the original after a confirmation", async () => {
-    await open();
+    const { onSaved } = await open();
     click(t("edAddText"));
     click(t("edReset"));
-    expect(api.resetTemplate).not.toHaveBeenCalled();
+    expect(api.resetEventTemplate).not.toHaveBeenCalled();
     click(t("edResetConfirm"));
-    await waitFor(() => expect(api.resetTemplate).toHaveBeenCalledWith(7));
+    await waitFor(() => expect(api.resetEventTemplate).toHaveBeenCalledWith(7));
     await waitFor(() => expect(panel().getAllByRole("listitem")).toHaveLength(5));
     expect(button(t("edUndo")).disabled).toBe(true);
+    // The booth re-reads the photo count after a reset too.
+    expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
   it("shows the printed preview and releases it on close", async () => {

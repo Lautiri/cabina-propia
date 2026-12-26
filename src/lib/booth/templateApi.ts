@@ -27,9 +27,11 @@ export const importTemplateImage = (eventId: number, name: string, bytes: Uint8A
 /** Data URL of an imported image. */
 export const getTemplateAsset = (assetId: string) => invoke<string>("get_template_asset", { assetId });
 
-/** JPEG of the whole sheet with placeholder photos. */
-export const renderEventTemplatePreview = async (eventId: number, doc: TemplateDoc) =>
-  new Uint8Array(await invoke<ArrayBuffer>("render_event_template_preview", { eventId, doc }));
+/** JPEG of the whole sheet with placeholder photos, exactly as the compositor prints it. */
+export async function renderEventTemplatePreview(eventId: number, doc: TemplateDoc): Promise<Blob> {
+  const data = await invoke<ArrayBuffer | number[]>("render_event_template_preview", { eventId, doc });
+  return new Blob([new Uint8Array(data)], { type: "image/jpeg" });
+}
 
 /** Data URL of the event design as one strip shows it. */
 export const getEventOverlay = (eventId: number) => invoke<string | null>("get_event_overlay", { eventId });

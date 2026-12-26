@@ -4,7 +4,7 @@ import type { TFunction } from "../../lib/booth/i18n";
 import type { EventRecord } from "../../lib/booth/events";
 import { VEKO_THEME } from "../../lib/booth/theme";
 import { defaultTemplate, MAX_LAYERS, type TemplateDoc } from "../../lib/booth/template";
-import * as api from "../../lib/editor/api";
+import * as api from "../../lib/booth/templateApi";
 import { templateMessages } from "../../lib/editor/labels";
 import { newDesign, newImage, newPhoto, newText } from "../../lib/editor/layers";
 import { canRedo, canUndo, editorReducer, initEditor, isDirty } from "../../lib/editor/reducer";
@@ -37,7 +37,7 @@ const message = (e: unknown) => String(e instanceof Error ? e.message : e);
 const isField = (el: EventTarget | null) => el instanceof HTMLElement && el.matches("input:not([type=range]), textarea, select");
 
 /** An unsaved default design starts with the event artwork locked, so it does not cover the photos. */
-const prepare = ({ doc, saved }: api.StoredTemplate): TemplateDoc =>
+const prepare = ({ doc, saved }: api.EventTemplate): TemplateDoc =>
   saved ? doc : { ...doc, layers: doc.layers.map((l) => (l.type === "design" ? { ...l, locked: true } : l)) };
 
 function useOnline() {
@@ -84,7 +84,7 @@ export function DesignEditor({ t, event, onClose, onSaved }: DesignEditorProps) 
   const fetchTemplate = useCallback(async () => {
     setLoad({ status: "loading" });
     try {
-      dispatch({ type: "load", doc: prepare(await api.getTemplate(eventId)) });
+      dispatch({ type: "load", doc: prepare(await api.getEventTemplate(eventId)) });
       setLoad({ status: "ready" });
     } catch (e) {
       setLoad({ status: "error", message: tRef.current("edErrLoad", { msg: message(e) }) });
@@ -94,7 +94,7 @@ export function DesignEditor({ t, event, onClose, onSaved }: DesignEditorProps) 
   const fetchOverlay = useCallback(async () => {
     setOverlay({ url: null, status: "loading" });
     try {
-      setOverlay({ url: await api.getOverlay(eventId), status: "ok" });
+      setOverlay({ url: await api.getEventOverlay(eventId), status: "ok" });
     } catch {
       setOverlay({ url: null, status: "error" });
     }
@@ -138,7 +138,7 @@ export function DesignEditor({ t, event, onClose, onSaved }: DesignEditorProps) 
     if (problems.length) return false;
     setBusy("saving");
     try {
-      const stored = await api.saveTemplate(eventId, doc);
+      const stored = await api.saveEventTemplate(eventId, doc);
       dispatch({ type: "saved", sent: doc, doc: stored });
       setSavedNotice(true);
       onSaved();
@@ -155,7 +155,7 @@ export function DesignEditor({ t, event, onClose, onSaved }: DesignEditorProps) 
     setModal(null);
     setBusy("resetting");
     try {
-      await api.resetTemplate(eventId);
+      await api.resetEventTemplate(eventId);
       await fetchTemplate();
       onSaved();
     } catch (e) {
@@ -171,7 +171,7 @@ export function DesignEditor({ t, event, onClose, onSaved }: DesignEditorProps) 
     if (problems.length) return;
     setBusy("preview");
     try {
-      const url = URL.createObjectURL(await api.renderPreview(eventId, doc));
+      const url = URL.createObjectURL(await api.renderEventTemplatePreview(eventId, doc));
       setModal({ kind: "preview", url });
     } catch (e) {
       setErrors([t("edErrPreview", { msg: message(e) })]);
@@ -188,7 +188,7 @@ export function DesignEditor({ t, event, onClose, onSaved }: DesignEditorProps) 
     setErrors([]);
     setBusy("importing");
     try {
-      const asset = await api.importImage(eventId, file.name, new Uint8Array(await file.arrayBuffer()));
+      const asset = await api.importTemplateImage(eventId, file.name, new Uint8Array(await file.arrayBuffer()));
       dispatch({ type: "add", layer: newImage(crypto.randomUUID(), asset, file.name, at) });
     } catch (e) {
       setErrors([t("edErrImport", { msg: message(e) })]);
