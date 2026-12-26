@@ -2,12 +2,17 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { TKey } from "./i18n";
 import type { FinishPayload } from "./sessions";
-import { MAX_TEXT_CHARS, parseSettings, type BoothSettings } from "./settings";
+import { MAX_SHOT_DELAY_MS, MAX_TEXT_CHARS, parseSettings, PHOTO_SLIDE_SECONDS, PRINT_SHOW_SECONDS, type BoothSettings, type ThemeSource } from "./settings";
+import { parseTheme, type EventTheme } from "./theme";
 import { isAppMode, type AppMode } from "../mirror/settings";
 import { isExperience, MAX_VIDEO_SECONDS, MIN_VIDEO_SECONDS, type Experience } from "../media/clip";
 
 export const MAX_NAME_CHARS = 80;
 export const MAX_LIMIT = 1_000_000;
+
+export const EVENT_TYPES = ["casamiento", "quinceanos", "cumpleanos", "egresados", "empresa", "otro"] as const;
+export type EventType = (typeof EVENT_TYPES)[number];
+const isEventType = (v: string): v is EventType => (EVENT_TYPES as readonly string[]).includes(v);
 
 export type EventStatus = "draft" | "active" | "closed";
 
@@ -30,7 +35,19 @@ export interface EventOverrides {
   phoneText: string | null;
   branding: Branding;
   upload: UploadChoices;
+  startText: string | null;
+  printShowSeconds: number | null;
+  photoSlideSeconds: number | null;
+  sessionVideo: boolean | null;
+  themeSource: ThemeSource | null;
+  delayBetweenShotsMs: number | null;
 }
+
+/** Partial overrides for `updateEventOverrides`: absent keys are kept, null clears. */
+export type EventOverridesPatch = Partial<Omit<EventOverrides, "branding" | "upload">> & {
+  branding?: Partial<Branding>;
+  upload?: Partial<UploadChoices>;
+};
 
 /** What to send to Drive for the event. */
 export interface UploadChoices {
@@ -38,6 +55,7 @@ export interface UploadChoices {
   rawPhotos: boolean;
   /** Videos and GIFs. */
   media: boolean;
+  sessionVideo: boolean;
 }
 
 export interface EventInput {
@@ -51,6 +69,8 @@ export interface EventInput {
   maxSessions: number | null;
   /** Unix ms. */
   hardStopAt: number | null;
+  /** One of `EVENT_TYPES`. */
+  eventType: string | null;
 }
 
 export interface EventRecord extends EventInput {
@@ -60,6 +80,8 @@ export interface EventRecord extends EventInput {
   designOverlayPath: string | null;
   driveFolderId: string | null;
   driveFolderUrl: string | null;
+  /** Guest screen colors derived from the assigned design. */
+  theme: EventTheme | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -70,6 +92,9 @@ export type EffectiveSettings = BoothSettings & {
   eventName: string | null;
   phoneText: string;
   branding: Branding;
+  eventType: string | null;
+  designRemoteId: string | null;
+  theme: EventTheme | null;
 };
 
 export function parseEffectiveSettings(stored: unknown): EffectiveSettings {
@@ -82,6 +107,9 @@ export function parseEffectiveSettings(stored: unknown): EffectiveSettings {
     eventName: str(o.eventName),
     phoneText: typeof o.phoneText === "string" ? o.phoneText : "",
     branding: { title: str(b.title), accentColor: str(b.accentColor) },
+    eventType: str(o.eventType),
+    designRemoteId: str(o.designRemoteId),
+    theme: parseTheme(o.theme),
   };
 }
 
@@ -113,6 +141,17 @@ export interface EventForm {
   uploadStrips: boolean;
   uploadRawPhotos: boolean;
   uploadMedia: boolean;
+  uploadSessionVideo: boolean;
+  /** "" or one of `EVENT_TYPES`. */
+  eventType: string;
+  startText: string;
+  printShowSeconds: string;
+  photoSlideSeconds: string;
+  /** "" (use the default), "on" or "off". */
+  sessionVideo: string;
+  /** "" (use the default), "design" or "veko". */
+  themeSource: string;
+  delayBetweenShotsMs: string;
 }
 
 export const emptyForm = (layoutId = ""): EventForm => ({
@@ -138,6 +177,14 @@ export const emptyForm = (layoutId = ""): EventForm => ({
   uploadStrips: true,
   uploadRawPhotos: false,
   uploadMedia: false,
+  uploadSessionVideo: true,
+  eventType: "",
+  startText: "",
+  printShowSeconds: "",
+  photoSlideSeconds: "",
+  sessionVideo: "",
+  themeSource: "",
+  delayBetweenShotsMs: "",
 });
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -181,17 +228,25 @@ export function formToInput(f: EventForm): EventInput {
       thanksText: optText(f.thanksText),
       phoneText: optText(f.phoneText),
       branding: { title: optText(f.brandingTitle), accentColor: optText(f.accentColor) },
-      upload: { strips: f.uploadStrips, rawPhotos: f.uploadRawPhotos, media: f.uploadMedia },
+      upload: { strips: f.uploadStrips, rawPhotos: f.uploadRawPhotos, media: f.uploadMedia, sessionVideo: f.uploadSessionVideo },
+      startText: optText(f.startText),
+      printShowSeconds: optInt(f.printShowSeconds),
+      photoSlideSeconds: optInt(f.photoSlideSeconds),
+      sessionVideo: f.sessionVideo === "" ? null : f.sessionVideo === "on",
+      themeSource: f.themeSource === "design" || f.themeSource === "veko" ? f.themeSource : null,
+      delayBetweenShotsMs: optInt(f.delayBetweenShotsMs),
     },
     maxPrints: optInt(f.maxPrints),
     maxSessions: optInt(f.maxSessions),
     hardStopAt: f.hardStop ? localInputToMs(f.hardStop) : null,
+    eventType: isEventType(f.eventType) ? f.eventType : null,
   };
 }
 
 export function eventToForm(e: EventRecord): EventForm {
   const o = e.overrides;
-  const n = (v: number | null) => (v === null ? "" : String(v));
+  // Records stored before an override existed simply lack it.
+  const n = (v: number | null | undefined) => (v == null ? "" : String(v));
   return {
     name: e.name,
     clientName: e.clientName,
@@ -200,7 +255,7 @@ export function eventToForm(e: EventRecord): EventForm {
     layoutId: e.layoutId,
     mode: o.mode ?? "",
     experience: o.experience ?? "",
-    videoSeconds: n(o.videoSeconds ?? null),
+    videoSeconds: n(o.videoSeconds),
     shotsPerSession: n(o.shotsPerSession),
     countdownSeconds: n(o.countdownSeconds),
     copies: n(o.copies),
@@ -215,6 +270,14 @@ export function eventToForm(e: EventRecord): EventForm {
     uploadStrips: o.upload?.strips ?? true,
     uploadRawPhotos: o.upload?.rawPhotos ?? false,
     uploadMedia: o.upload?.media ?? false,
+    uploadSessionVideo: o.upload?.sessionVideo ?? true,
+    eventType: e.eventType ?? "",
+    startText: o.startText ?? "",
+    printShowSeconds: n(o.printShowSeconds),
+    photoSlideSeconds: n(o.photoSlideSeconds),
+    sessionVideo: o.sessionVideo == null ? "" : o.sessionVideo ? "on" : "off",
+    themeSource: o.themeSource ?? "",
+    delayBetweenShotsMs: n(o.delayBetweenShotsMs),
   };
 }
 
@@ -230,7 +293,7 @@ const HEX = /^#[0-9a-fA-F]{6}$/;
 export function validateEventForm(f: EventForm): FormErrors {
   const errors: FormErrors = {};
   const len = (s: string) => [...s].length;
-  const range = (field: Exclude<keyof EventForm, "uploadStrips" | "uploadRawPhotos" | "uploadMedia">, min: number, max: number) => {
+  const range = (field: Exclude<keyof EventForm, "uploadStrips" | "uploadRawPhotos" | "uploadMedia" | "uploadSessionVideo">, min: number, max: number) => {
     if (f[field].trim() === "") return;
     const v = Number(f[field]);
     if (!Number.isInteger(v) || v < min || v > max) errors[field] = { key: "errRange", params: { min, max } };
@@ -250,7 +313,10 @@ export function validateEventForm(f: EventForm): FormErrors {
   range("copies", 1, 10);
   range("maxPrints", 1, MAX_LIMIT);
   range("maxSessions", 1, MAX_LIMIT);
-  for (const field of ["welcomeText", "thanksText", "phoneText", "brandingTitle"] as const) {
+  range("printShowSeconds", PRINT_SHOW_SECONDS.min, PRINT_SHOW_SECONDS.max);
+  range("photoSlideSeconds", PHOTO_SLIDE_SECONDS.min, PHOTO_SLIDE_SECONDS.max);
+  range("delayBetweenShotsMs", 0, MAX_SHOT_DELAY_MS);
+  for (const field of ["welcomeText", "thanksText", "phoneText", "brandingTitle", "startText"] as const) {
     if (len(f[field]) > MAX_TEXT_CHARS) errors[field] = { key: "errTooLong", params: { max: MAX_TEXT_CHARS } };
   }
   if (f.accentColor && !HEX.test(f.accentColor)) errors.accentColor = { key: "errColor" };
@@ -282,6 +348,9 @@ export const limitMessageKey = (code: LimitCode): TKey => LIMIT_KEYS[code];
 export const listEvents = () => invoke<EventRecord[]>("list_events");
 export const createEvent = (input: EventInput) => invoke<EventRecord>("create_event", { input });
 export const updateEvent = (id: number, input: EventInput) => invoke<EventRecord>("update_event", { id, input });
+/** Merges a partial override set into an event, also while it is active (quick settings). */
+export const updateEventOverrides = (eventId: number, patch: EventOverridesPatch) =>
+  invoke<EventRecord>("update_event_overrides", { eventId, patch });
 export const activateEvent = (id: number) => invoke<EventRecord>("activate_event", { id });
 export const closeEvent = (id: number) =>
   invoke<EventRecord>("close_event", { id, tzOffsetMinutes: -new Date().getTimezoneOffset() });

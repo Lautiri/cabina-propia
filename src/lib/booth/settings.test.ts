@@ -45,3 +45,17 @@ describe("booth settings", () => {
     expect(parseSettings("junk")).toEqual(DEFAULT_SETTINGS);
   });
 });
+
+describe("veko guest flow settings", () => {
+  it("fills old stored settings with the defaults", () => {
+    const s = parseSettings({ countdownSeconds: 4 });
+    expect([s.startText, s.printShowSeconds, s.photoSlideSeconds, s.sessionVideo, s.themeSource]).toEqual(["", 45, 4, true, "design"]);
+  });
+
+  it("validates the new fields", () => {
+    const r = validateSettings({ ...DEFAULT_SETTINGS, startText: "x".repeat(81), printShowSeconds: 4, photoSlideSeconds: 16, sessionVideo: 1, themeSource: "neon" });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.issues.map((i) => i.field)).toEqual(["startText", "printShowSeconds", "photoSlideSeconds", "sessionVideo", "themeSource"]);
+    expect(validateSettings({ ...DEFAULT_SETTINGS, startText: "ñ".repeat(80), printShowSeconds: 120, photoSlideSeconds: 2, themeSource: "veko" }).ok).toBe(true);
+  });
+});

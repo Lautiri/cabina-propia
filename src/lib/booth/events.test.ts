@@ -14,6 +14,7 @@ import {
 } from "./events";
 import { dictionaries } from "./i18n";
 import { DEFAULT_SETTINGS } from "./settings";
+import { VEKO_THEME } from "./theme";
 
 const valid = (over: Partial<EventForm> = {}): EventForm => ({ ...emptyForm("10X15-1"), name: "Boda Ana", ...over });
 
@@ -48,6 +49,11 @@ describe("event form validation", () => {
     expect(e.copies?.key).toBe("errRange");
     expect(e.maxPrints?.key).toBe("errRange");
     expect(e.maxSessions?.key).toBe("errRange");
+  });
+
+  it("checks the guest flow ranges", () => {
+    const e = validateEventForm(valid({ printShowSeconds: "4", photoSlideSeconds: "16", delayBetweenShotsMs: "10001", startText: "x".repeat(81) }));
+    expect([e.printShowSeconds?.key, e.photoSlideSeconds?.key, e.delayBetweenShotsMs?.key, e.startText?.key]).toEqual(["errRange", "errRange", "errRange", "errTooLong"]);
   });
 
   it("rejects impossible dates and an end before the start", () => {
@@ -103,8 +109,8 @@ describe("form <-> input conversion", () => {
   });
 
   it("upload choices default to strips only and survive the round trip", () => {
-    expect(formToInput(valid()).overrides.upload).toEqual({ strips: true, rawPhotos: false, media: false });
-    const form = valid({ uploadStrips: false, uploadRawPhotos: true, uploadMedia: true });
+    expect(formToInput(valid()).overrides.upload).toEqual({ strips: true, rawPhotos: false, media: false, sessionVideo: true });
+    const form = valid({ uploadStrips: false, uploadRawPhotos: true, uploadMedia: true, uploadSessionVideo: false });
     const rec = { ...formToInput(form), id: 1, status: "draft" } as EventRecord;
     expect(eventToForm(rec)).toEqual(form);
   });
@@ -113,7 +119,27 @@ describe("form <-> input conversion", () => {
     const rec = { ...formToInput(valid()), id: 1, status: "draft" } as EventRecord;
     const legacy = { ...rec, overrides: { ...rec.overrides, upload: undefined } } as unknown as EventRecord;
     const f = eventToForm(legacy);
-    expect([f.uploadStrips, f.uploadRawPhotos, f.uploadMedia]).toEqual([true, false, false]);
+    expect([f.uploadStrips, f.uploadRawPhotos, f.uploadMedia, f.uploadSessionVideo]).toEqual([true, false, false, true]);
+  });
+
+  it("the event type and guest flow overrides are optional and round-trip", () => {
+    const blank = formToInput(valid());
+    expect(blank.eventType).toBeNull();
+    for (const k of ["startText", "printShowSeconds", "photoSlideSeconds", "sessionVideo", "themeSource", "delayBetweenShotsMs"] as const) {
+      expect(blank.overrides[k]).toBeNull();
+    }
+    const form = valid({ eventType: "casamiento", startText: "Dale", printShowSeconds: "20", photoSlideSeconds: "3", sessionVideo: "off", themeSource: "veko", delayBetweenShotsMs: "500" });
+    const input = formToInput(form);
+    expect(input.eventType).toBe("casamiento");
+    expect(input.overrides).toMatchObject({ startText: "Dale", printShowSeconds: 20, photoSlideSeconds: 3, sessionVideo: false, themeSource: "veko", delayBetweenShotsMs: 500 });
+    expect(eventToForm({ ...input, id: 1, status: "draft" } as EventRecord)).toEqual(form);
+    expect(formToInput(valid({ eventType: "bautismo" })).eventType).toBeNull();
+  });
+
+  it("records stored before the guest flow settings existed still open", () => {
+    const rec = { ...formToInput(valid()), id: 1, status: "draft", eventType: undefined, overrides: { branding: { title: null, accentColor: null } } } as unknown as EventRecord;
+    const f = eventToForm(rec);
+    expect([f.eventType, f.startText, f.printShowSeconds, f.sessionVideo, f.themeSource, f.delayBetweenShotsMs, f.shotsPerSession]).toEqual(["", "", "", "", "", "", ""]);
   });
 
   it("local datetime <-> ms is symmetric", () => {
@@ -149,5 +175,12 @@ describe("effective settings parsing", () => {
     expect(e.copies).toBe(DEFAULT_SETTINGS.copies);
     expect(e.eventId).toBeNull();
     expect(e.branding).toEqual({ title: null, accentColor: null });
+    expect([e.eventType, e.designRemoteId, e.theme]).toEqual([null, null, null]);
+  });
+
+  it("exposes the event type, design and a valid theme only", () => {
+    const e = parseEffectiveSettings({ ...DEFAULT_SETTINGS, eventType: "empresa", designRemoteId: "d1", theme: VEKO_THEME });
+    expect([e.eventType, e.designRemoteId, e.theme]).toEqual(["empresa", "d1", VEKO_THEME]);
+    expect(parseEffectiveSettings({ theme: { bg: "red" } }).theme).toBeNull();
   });
 });

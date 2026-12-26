@@ -32,7 +32,7 @@ interface Props {
   onClose: () => void;
 }
 
-type UploadFlag = "uploadStrips" | "uploadRawPhotos" | "uploadMedia";
+type UploadFlag = "uploadStrips" | "uploadRawPhotos" | "uploadMedia" | "uploadSessionVideo";
 type TextKey = Exclude<keyof EventForm, UploadFlag>;
 
 const STATUS_KEY: Record<EventStatus, TKey> = { draft: "statusDraft", active: "statusActive", closed: "statusClosed" };

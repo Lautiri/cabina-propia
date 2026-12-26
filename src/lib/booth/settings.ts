@@ -7,6 +7,12 @@ export const SCHEMA_VERSION = 1;
 export const MAX_TEXT_CHARS = 80;
 
 export type Language = "es" | "en";
+/** Where the guest screens take their colors from. */
+export type ThemeSource = "design" | "veko";
+
+export const PRINT_SHOW_SECONDS = { min: 5, max: 120 } as const;
+export const PHOTO_SLIDE_SECONDS = { min: 2, max: 15 } as const;
+export const MAX_SHOT_DELAY_MS = 10_000;
 
 export interface BoothSettings {
   schemaVersion: number;
@@ -38,6 +44,14 @@ export interface BoothSettings {
   /** Skip the launcher on boot and start the last mode. */
   autoStartLastMode: boolean;
   mirror: MirrorSettings;
+  /** Label of the start button; "" means the default copy. */
+  startText: string;
+  /** How long the photos are shown while printing. */
+  printShowSeconds: number;
+  photoSlideSeconds: number;
+  /** Record what happens between photos. */
+  sessionVideo: boolean;
+  themeSource: ThemeSource;
 }
 
 export const DEFAULT_SETTINGS: BoothSettings = {
@@ -66,6 +80,11 @@ export const DEFAULT_SETTINGS: BoothSettings = {
   videoSeconds: 10,
   autoStartLastMode: false,
   mirror: DEFAULT_MIRROR,
+  startText: "",
+  printShowSeconds: 45,
+  photoSlideSeconds: 4,
+  sessionVideo: true,
+  themeSource: "design",
 };
 
 export interface Issue {
@@ -97,7 +116,7 @@ const RULES: { [K in keyof BoothSettings]: Rule } = {
   mirrorPreview: bool,
   countdownSeconds: int(1, 10),
   shotsPerSession: int(1, 8),
-  delayBetweenShotsMs: int(0, 10_000),
+  delayBetweenShotsMs: int(0, MAX_SHOT_DELAY_MS),
   flash: bool,
   layoutId: nonEmpty,
   printer: nullableString,
@@ -115,6 +134,11 @@ const RULES: { [K in keyof BoothSettings]: Rule } = {
   videoSeconds: int(MIN_VIDEO_SECONDS, MAX_VIDEO_SECONDS),
   autoStartLastMode: bool,
   mirror: (v) => validateMirror(v)[0]?.message ?? null,
+  startText: text,
+  printShowSeconds: int(PRINT_SHOW_SECONDS.min, PRINT_SHOW_SECONDS.max),
+  photoSlideSeconds: int(PHOTO_SLIDE_SECONDS.min, PHOTO_SLIDE_SECONDS.max),
+  sessionVideo: bool,
+  themeSource: oneOf("design", "veko"),
 };
 
 export function validateSettings(input: unknown): ValidationResult {
