@@ -100,8 +100,17 @@ fn resize_rgb(src: &RgbImage, dw: u32, dh: u32) -> ComposeResult<RgbImage> {
     RgbImage::from_raw(dw, dh, raw).ok_or_else(|| img_err("bad resized buffer"))
 }
 
+/// Alpha-aware resize (colors of transparent pixels do not bleed).
+pub(crate) fn resize_rgba(src: &RgbaImage, dw: u32, dh: u32) -> ComposeResult<RgbaImage> {
+    if src.dimensions() == (dw, dh) {
+        return Ok(src.clone());
+    }
+    let raw = resize_raw(src.as_raw(), src.dimensions(), (dw, dh), PixelType::U8x4, None)?;
+    RgbaImage::from_raw(dw, dh, raw).ok_or_else(|| img_err("bad resized buffer"))
+}
+
 /// Center (or offset) cover-crop of `photo` to exactly `dw x dh`.
-fn cover(photo: &Photo, dw: u32, dh: u32) -> ComposeResult<RgbImage> {
+pub(crate) fn cover(photo: &Photo, dw: u32, dh: u32) -> ComposeResult<RgbImage> {
     let (sw, sh) = photo.image.dimensions();
     if sw == 0 || sh == 0 {
         return Err(img_err("empty photo"));
