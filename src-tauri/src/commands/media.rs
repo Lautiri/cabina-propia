@@ -110,8 +110,8 @@ pub async fn cancel_session_video(state: State<'_, AppState>, recording_id: i64)
 }
 
 #[tauri::command]
-pub fn cancel_media_job(state: State<'_, AppState>, id: i64) -> Result<MediaJob, CommandError> {
-    state.media.cancel(id).map_err(Into::into)
+pub async fn cancel_media_job(state: State<'_, AppState>, id: i64) -> Result<MediaJob, CommandError> {
+    on_queue(state.media.clone(), move |q| q.cancel(id)).await
 }
 
 #[tauri::command]
@@ -145,4 +145,16 @@ pub async fn read_media_file(state: State<'_, AppState>, media_id: i64) -> Resul
 #[tauri::command]
 pub fn get_media_share(state: State<'_, AppState>, upload_id: i64) -> Result<Option<ShareStatus>, CommandError> {
     state.uploads.share_status_of_upload(upload_id).map_err(Into::into)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Cancelling a session recording joins its writer thread and kills ffmpeg: never on the UI thread.
+    #[test]
+    fn cancel_media_job_is_async() {
+        fn is_async<'a, F: std::future::Future>(_: fn(State<'a, AppState>, i64) -> F) {}
+        is_async(cancel_media_job);
+    }
 }
