@@ -105,6 +105,7 @@ pub fn run() {
             commands::design::get_cached_design,
             commands::design::assign_event_design,
             commands::design::prefetch_event_design,
+            commands::design::refresh_event_theme,
             commands::design::generate_design,
             commands::design::cancel_generation,
             commands::design::pre_event_check,
@@ -119,6 +120,9 @@ pub fn run() {
             commands::media::save_media_settings,
             commands::media::media_diagnostics,
             commands::media::start_media_job,
+            commands::media::start_session_video,
+            commands::media::finish_session_video,
+            commands::media::cancel_session_video,
             commands::media::cancel_media_job,
             commands::media::get_media_job,
             commands::media::list_media_jobs,
@@ -153,6 +157,14 @@ pub fn run() {
             commands::trigger::set_trigger_diagnostics,
             commands::trigger::list_serial_ports,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            // Managed state is not dropped on exit, so child processes are stopped here.
+            if let tauri::RunEvent::Exit = event
+                && let Some(state) = app.try_state::<AppState>()
+            {
+                state.media.shutdown_sessions();
+            }
+        });
 }

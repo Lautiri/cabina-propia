@@ -210,11 +210,32 @@ mod tests {
     #[tokio::test]
     async fn create_upload_sends_the_file_description() {
         let s = TestServer::start(vec![R::json(200, r#"{"uploadId":"up-9","sessionUri":"https://upload.example/s/9","expiresAt":"2026-05-02T00:00:00Z"}"#)]);
-        let req = CreateUploadRequest { event_id: "cab-1".into(), file_name: "a.jpg".into(), mime_type: "image/jpeg".into(), size: 1234, sha256: Some("ab".repeat(32)), kind: UploadKind::Strip };
+        let req = CreateUploadRequest { event_id: "cab-1".into(), file_name: "a.jpg".into(), mime_type: "image/jpeg".into(), size: 1234, sha256: Some("ab".repeat(32)), kind: UploadKind::Strip, session_key: None };
         let sess = api(&s).create_upload(&req).await.unwrap();
         assert_eq!((sess.upload_id.as_str(), sess.session_uri.as_str()), ("up-9", "https://upload.example/s/9"));
         let body: serde_json::Value = serde_json::from_str(&s.requests()[0].body).unwrap();
         assert_eq!((body["kind"].as_str(), body["size"].as_u64(), body["mimeType"].as_str()), (Some("strip"), Some(1234), Some("image/jpeg")));
+    }
+
+    #[tokio::test]
+    async fn the_session_key_is_sent_only_when_there_is_one_and_the_session_link_is_optional() {
+        let session = r#"{"uploadId":"up-1","sessionUri":"https://upload.example/s/1"}"#;
+        let s = TestServer::start(vec![
+            R::json(200, session),
+            R::json(200, session),
+            R::json(200, r#"{"shareId":"sh","shareUrl":"https://s.example/f","sessionShareUrl":"https://s.example/all"}"#),
+            R::json(200, r#"{"shareId":"sh","shareUrl":"https://s.example/f"}"#),
+        ]);
+        let a = api(&s);
+        let mut req = CreateUploadRequest { event_id: "cab-1".into(), file_name: "a.mp4".into(), mime_type: "video/mp4".into(), size: 1, sha256: None, kind: UploadKind::Video, session_key: Some("cab-1-s7".into()) };
+        a.create_upload(&req).await.unwrap();
+        req.session_key = None;
+        a.create_upload(&req).await.unwrap();
+        let body = |i: usize| serde_json::from_str::<serde_json::Value>(&s.requests()[i].body).unwrap();
+        assert_eq!(body(0)["sessionKey"].as_str(), Some("cab-1-s7"));
+        assert!(body(1).as_object().unwrap().get("sessionKey").is_none());
+        assert_eq!(a.complete("up-1", "D").await.unwrap().session_share_url.as_deref(), Some("https://s.example/all"));
+        assert_eq!(a.complete("up-1", "D").await.unwrap().session_share_url, None);
     }
 
     #[tokio::test]

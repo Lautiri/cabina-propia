@@ -102,6 +102,12 @@ pub async fn prefetch_event_design(state: State<'_, AppState>, event_id: i64) ->
     Ok(state.design.prefetch_for_event(event_id, &CancelToken::new()).await?)
 }
 
+/// Recomputes the guest screen colors from the event's cached design.
+#[tauri::command]
+pub async fn refresh_event_theme(state: State<'_, AppState>, event_id: i64) -> Result<crate::events::model::Event, CommandError> {
+    Ok(state.design.refresh_theme(event_id).await?)
+}
+
 /// Streams [`Progress`] over `on_progress`, then resolves with the cached design.
 #[tauri::command]
 pub async fn generate_design(state: State<'_, AppState>, params: GenerateParams, on_progress: Channel<Progress>) -> Result<GeneratedDesign, CommandError> {

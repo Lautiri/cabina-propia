@@ -75,6 +75,8 @@ struct PreviewHandle {
 
 pub struct CaptureService {
     tap: TapSlot,
+    /// Separate from `tap` (presence detection) so both observe the same frames.
+    session_tap: TapSlot,
     recorder: RecorderSlot,
     factory: CameraFactory,
     db: Db,
@@ -85,7 +87,7 @@ pub struct CaptureService {
 
 impl CaptureService {
     pub fn new(factory: CameraFactory, db: Db, captures_dir: PathBuf) -> Self {
-        Self { tap: TapSlot::default(), recorder: RecorderSlot::default(), factory, db, dir: captures_dir, preview: Mutex::new(None), seq: AtomicU64::new(0) }
+        Self { tap: TapSlot::default(), session_tap: TapSlot::default(), recorder: RecorderSlot::default(), factory, db, dir: captures_dir, preview: Mutex::new(None), seq: AtomicU64::new(0) }
     }
 
     pub fn list_cameras(&self) -> CaptureResult<Vec<DeviceInfo>> {
@@ -108,6 +110,7 @@ impl CaptureService {
             options,
             sink,
             tap: self.tap.clone(),
+            session_tap: self.session_tap.clone(),
             recorder: self.recorder.clone(),
             commands: command_rx,
             in_flight: in_flight.clone(),
@@ -151,6 +154,11 @@ impl CaptureService {
     /// Installs (or removes) the observer fed with every preview frame, including while it is already running.
     pub fn set_frame_tap(&self, tap: Option<Arc<dyn FrameTap>>) {
         *self.tap.lock().unwrap_or_else(|p| p.into_inner()) = tap;
+    }
+
+    /// The session video's observer; it survives preview restarts.
+    pub fn set_session_tap(&self, tap: Option<Arc<dyn FrameTap>>) {
+        *self.session_tap.lock().unwrap_or_else(|p| p.into_inner()) = tap;
     }
 
     pub fn is_previewing(&self) -> bool {
@@ -333,6 +341,7 @@ struct Worker {
     options: PreviewOptions,
     sink: Arc<dyn PreviewSink>,
     tap: TapSlot,
+    session_tap: TapSlot,
     recorder: RecorderSlot,
     commands: Receiver<Command>,
     in_flight: Arc<AtomicUsize>,
@@ -392,9 +401,11 @@ impl Worker {
                     continue;
                 }
             };
-            let tap = self.tap.lock().unwrap_or_else(|p| p.into_inner()).clone();
-            if let Some(tap) = tap {
-                tap.on_frame(&frame);
+            for slot in [&self.tap, &self.session_tap] {
+                let tap = slot.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                if let Some(tap) = tap {
+                    tap.on_frame(&frame);
+                }
             }
             self.feed_recorder(&frame);
             if self.in_flight.load(Ordering::SeqCst) >= MAX_IN_FLIGHT {

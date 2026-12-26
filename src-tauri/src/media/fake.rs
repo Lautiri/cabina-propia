@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use super::{ClipSource, DiskSpace, EncodeProc, MediaEncoder, MediaError, MediaUploader, ProcessKiller};
 use crate::capture::clip::{ClipSink, ClipSpec, ClipStats};
 use crate::capture::fake::FakeCamera;
+use crate::capture::service::FrameTap;
 use crate::uploads::UploadKind;
 
 /// What the next spawned ffmpeg does.
@@ -139,11 +140,13 @@ pub struct FakeSource {
     pub block_until_cancel: bool,
     pub fail: Option<String>,
     pub specs: Mutex<Vec<ClipSpec>>,
+    /// The installed session video observer.
+    pub session_tap: Mutex<Option<Arc<dyn FrameTap>>>,
 }
 
 impl FakeSource {
     fn make(block_until_cancel: bool, fail: Option<String>) -> Arc<Self> {
-        Arc::new(Self { width: 640, height: 360, block_until_cancel, fail, specs: Mutex::new(Vec::new()) })
+        Arc::new(Self { width: 640, height: 360, block_until_cancel, fail, specs: Mutex::new(Vec::new()), session_tap: Mutex::new(None) })
     }
 
     pub fn new() -> Arc<Self> {
@@ -160,6 +163,10 @@ impl FakeSource {
 }
 
 impl ClipSource for FakeSource {
+    fn tap_session(&self, tap: Option<Arc<dyn FrameTap>>) {
+        *self.session_tap.lock().unwrap() = tap;
+    }
+
     fn record(&self, spec: &ClipSpec, sink: Arc<dyn ClipSink>, cancel: &Arc<AtomicBool>) -> Result<ClipStats, MediaError> {
         self.specs.lock().unwrap().push(*spec);
         if let Some(msg) = &self.fail {
@@ -185,6 +192,8 @@ impl ClipSource for FakeSource {
 #[derive(Default)]
 pub struct FakeUploader {
     pub calls: Mutex<Vec<(i64, UploadKind, String)>>,
+    /// Session videos: (event, session, path).
+    pub session_videos: Mutex<Vec<(i64, Option<i64>, String)>>,
     pub decline: AtomicBool,
     /// When set, every accepted file gets a real `uploads` row so foreign keys hold.
     pub db: Option<crate::db::Db>,
@@ -197,7 +206,12 @@ impl FakeUploader {
 }
 
 impl MediaUploader for FakeUploader {
-    fn enqueue(&self, event_id: i64, kind: UploadKind, path: &str) -> Option<i64> {
+    fn enqueue_session_video(&self, event_id: i64, path: &str, session_id: Option<i64>) -> Option<i64> {
+        self.session_videos.lock().unwrap().push((event_id, session_id, path.to_string()));
+        self.enqueue(event_id, UploadKind::Video, path, session_id)
+    }
+
+    fn enqueue(&self, event_id: i64, kind: UploadKind, path: &str, _session_id: Option<i64>) -> Option<i64> {
         let mut calls = self.calls.lock().unwrap();
         calls.push((event_id, kind, path.to_string()));
         if self.decline.load(Ordering::SeqCst) {

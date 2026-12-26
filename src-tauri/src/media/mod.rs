@@ -8,6 +8,7 @@ pub mod ffmpeg;
 pub mod locate;
 pub mod process;
 pub mod queue;
+pub mod session;
 pub mod settings;
 pub mod sizecap;
 pub mod source;
@@ -23,6 +24,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::capture::clip::{ClipSink, ClipSpec, ClipStats};
+use crate::capture::service::FrameTap;
 use crate::db::DbError;
 use crate::uploads::UploadKind;
 
@@ -32,6 +34,8 @@ pub enum ClipKind {
     Video,
     Gif,
     Boomerang,
+    /// Recorded while the guest session runs, not through [`queue::MediaQueue::enqueue`].
+    Session,
 }
 
 impl ClipKind {
@@ -40,6 +44,7 @@ impl ClipKind {
             ClipKind::Video => "video",
             ClipKind::Gif => "gif",
             ClipKind::Boomerang => "boomerang",
+            ClipKind::Session => "session",
         }
     }
 
@@ -47,6 +52,7 @@ impl ClipKind {
         match s {
             "gif" => ClipKind::Gif,
             "boomerang" => ClipKind::Boomerang,
+            "session" => ClipKind::Session,
             _ => ClipKind::Video,
         }
     }
@@ -105,6 +111,8 @@ pub enum MediaError {
 /// Supplies the frames of a clip. Implemented by the capture service; faked in tests.
 pub trait ClipSource: Send + Sync {
     fn record(&self, spec: &ClipSpec, sink: Arc<dyn ClipSink>, cancel: &Arc<AtomicBool>) -> Result<ClipStats, MediaError>;
+    /// Installs (or removes) the observer of the session video, independent of clips being recorded.
+    fn tap_session(&self, tap: Option<Arc<dyn FrameTap>>);
 }
 
 /// One running ffmpeg process.
@@ -127,7 +135,9 @@ pub trait MediaEncoder: Send + Sync {
 
 /// Hands a finished file to the Drive upload queue. `None` = not wanted for this event (or not configured).
 pub trait MediaUploader: Send + Sync {
-    fn enqueue(&self, event_id: i64, kind: UploadKind, path: &str) -> Option<i64>;
+    fn enqueue(&self, event_id: i64, kind: UploadKind, path: &str, session_id: Option<i64>) -> Option<i64>;
+    /// The session video follows its own upload switch.
+    fn enqueue_session_video(&self, event_id: i64, path: &str, session_id: Option<i64>) -> Option<i64>;
 }
 
 pub trait DiskSpace: Send + Sync {

@@ -126,7 +126,8 @@ pub struct UploadCounts {
 pub enum UploadEvent {
     Job { job: UploadJob },
     /// The share link of a composition is ready; the QR is already rendered.
-    Share { composition_id: i64, share_url: String, qr_svg: String },
+    /// `covers_session`: the code leads to every file of the guest session, not just this one.
+    Share { composition_id: i64, share_url: String, qr_svg: String, covers_session: bool },
     /// Connectivity as seen by the worker.
     Online { online: bool },
     Counts { counts: UploadCounts },
@@ -179,6 +180,20 @@ pub struct ShareStatus {
     pub state: JobState,
     pub share_url: Option<String>,
     pub qr_svg: Option<String>,
+    /// The link and code cover the whole guest session, not just this file.
+    pub covers_session: bool,
+}
+
+/// The session-wide link wins over the file's own.
+fn share_status_from_row(r: &Row<'_>) -> rusqlite::Result<(String, Option<String>, Option<String>)> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+}
+
+fn to_share_status((state, file_url, session_url): (String, Option<String>, Option<String>)) -> ShareStatus {
+    let covers_session = session_url.is_some();
+    let share_url = session_url.or(file_url);
+    let qr_svg = share_url.as_deref().and_then(|u| share_qr_svg(u).ok());
+    ShareStatus { state: JobState::parse(&state), share_url, qr_svg, covers_session }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -223,6 +238,7 @@ struct Private {
     session_uri: Option<String>,
     upload_id: Option<String>,
     drive_file_id: Option<String>,
+    session_key: Option<String>,
 }
 
 fn mime_for(path: &str) -> &'static str {
@@ -318,6 +334,41 @@ impl UploadQueue {
     // ---- enqueueing ------------------------------------------------------------------------------
 
     pub fn enqueue(&self, new: &NewUpload) -> Result<EnqueueResult, QueueError> {
+        self.enqueue_in(new, self.recorded_session(new)?)
+    }
+
+    /// The guest session stored on the composition or capture being uploaded.
+    fn recorded_session(&self, new: &NewUpload) -> Result<Option<i64>, QueueError> {
+        let (sql, id) = match (new.composition_id, new.capture_id) {
+            (Some(id), _) => ("SELECT session_id FROM compositions WHERE id=?1", id),
+            (None, Some(id)) => ("SELECT session_id FROM captures WHERE id=?1", id),
+            (None, None) => return Ok(None),
+        };
+        Ok(self.db.conn().query_row(sql, [id], |r| r.get::<_, Option<i64>>(0)).optional()?.flatten())
+    }
+
+    /// For files produced right now: the recorded session, else the guest session in progress.
+    fn current_session(&self, new: &NewUpload) -> Result<Option<i64>, QueueError> {
+        if let Some(id) = self.recorded_session(new)? {
+            return Ok(Some(id));
+        }
+        Ok(self
+            .db
+            .conn()
+            .query_row(
+                "SELECT id FROM sessions WHERE event_id=?1 AND ended_at IS NULL AND source='guest' ORDER BY id DESC LIMIT 1",
+                [new.event_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    fn enqueue_in(&self, new: &NewUpload, session_id: Option<i64>) -> Result<EnqueueResult, QueueError> {
+        // Unique across booths (the event key is random) and stable across retries (persisted on the row).
+        let session_key = match session_id {
+            Some(s) => Some(format!("{}-s{s}", self.events.drive_event_key(new.event_id)?)),
+            None => None,
+        };
         let file_err = |e: std::io::Error| QueueError::File { path: new.file_path.clone(), reason: e.to_string() };
         let size = self.reader.size(&new.file_path).map_err(file_err)?;
         let sha = self.reader.sha256(&new.file_path).map_err(file_err)?;
@@ -336,9 +387,9 @@ impl UploadQueue {
                 Some(id) => (id, true),
                 None => {
                     conn.execute(
-                        "INSERT INTO uploads (event_id, composition_id, capture_id, kind, file_path, file_name, mime_type, size, sha256, state, enqueued_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'queued', ?10)",
-                        params![new.event_id, new.composition_id, new.capture_id, new.kind.as_str(), new.file_path, file_name, mime_for(&new.file_path), size as i64, sha, now],
+                        "INSERT INTO uploads (event_id, composition_id, capture_id, kind, file_path, file_name, mime_type, size, sha256, state, enqueued_at, session_key)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'queued', ?10, ?11)",
+                        params![new.event_id, new.composition_id, new.capture_id, new.kind.as_str(), new.file_path, file_name, mime_for(&new.file_path), size as i64, sha, now, session_key],
                     )?;
                     (conn.last_insert_rowid(), false)
                 }
@@ -370,7 +421,7 @@ impl UploadQueue {
             return Ok(None);
         }
         let new = NewUpload { event_id, kind: UploadKind::Strip, file_path: path, composition_id: Some(composition_id), capture_id: None };
-        self.enqueue(&new).map(Some)
+        self.enqueue_in(&new, self.current_session(&new)?).map(Some)
     }
 
     /// Enqueues a raw capture when the event's policy wants raw photos.
@@ -386,17 +437,31 @@ impl UploadQueue {
             return Ok(None);
         }
         let new = NewUpload { event_id, kind: UploadKind::Photo, file_path: path, composition_id: None, capture_id: Some(capture_id) };
-        self.enqueue(&new).map(Some)
+        self.enqueue_in(&new, self.current_session(&new)?).map(Some)
     }
 
     /// Enqueues a finished video / GIF when the event's policy wants media. `Ok(None)` = not wanted.
-    pub fn auto_enqueue_media(&self, event_id: i64, kind: UploadKind, path: &str) -> Result<Option<EnqueueResult>, QueueError> {
+    pub fn auto_enqueue_media(&self, event_id: i64, kind: UploadKind, path: &str, session_id: Option<i64>) -> Result<Option<EnqueueResult>, QueueError> {
         let Ok(ev) = self.events.get(event_id) else { return Ok(None) };
         if !ev.overrides.upload_policy().media || !self.configured() {
             return Ok(None);
         }
         let new = NewUpload { event_id, kind, file_path: path.to_string(), composition_id: None, capture_id: None };
-        self.enqueue(&new).map(Some)
+        let session_id = match session_id {
+            Some(s) => Some(s),
+            None => self.current_session(&new)?,
+        };
+        self.enqueue_in(&new, session_id).map(Some)
+    }
+
+    /// Enqueues the session video when the event's policy wants it (its own switch, on by default).
+    pub fn auto_enqueue_session_video(&self, event_id: i64, path: &str, session_id: Option<i64>) -> Result<Option<EnqueueResult>, QueueError> {
+        let Ok(ev) = self.events.get(event_id) else { return Ok(None) };
+        if !ev.overrides.upload_policy().session_video || !self.configured() {
+            return Ok(None);
+        }
+        let new = NewUpload { event_id, kind: UploadKind::Video, file_path: path.to_string(), composition_id: None, capture_id: None };
+        self.enqueue_in(&new, session_id).map(Some)
     }
 
     // ---- reads -----------------------------------------------------------------------------------
@@ -428,8 +493,8 @@ impl UploadQueue {
     fn private(&self, id: i64) -> Result<Private, QueueError> {
         self.db
             .conn()
-            .query_row("SELECT file_path, mime_type, sha256, session_uri, upload_id, drive_file_id FROM uploads WHERE id=?1", [id], |r| {
-                Ok(Private { file_path: r.get(0)?, mime_type: r.get(1)?, sha256: r.get(2)?, session_uri: r.get(3)?, upload_id: r.get(4)?, drive_file_id: r.get(5)? })
+            .query_row("SELECT file_path, mime_type, sha256, session_uri, upload_id, drive_file_id, session_key FROM uploads WHERE id=?1", [id], |r| {
+                Ok(Private { file_path: r.get(0)?, mime_type: r.get(1)?, sha256: r.get(2)?, session_uri: r.get(3)?, upload_id: r.get(4)?, drive_file_id: r.get(5)?, session_key: r.get(6)? })
             })
             .optional()?
             .ok_or(QueueError::NotFound(id))
@@ -437,32 +502,26 @@ impl UploadQueue {
 
     /// Latest strip upload of a composition, with its QR once the share link exists.
     pub fn share_status(&self, composition_id: i64) -> Result<Option<ShareStatus>, QueueError> {
-        let row: Option<(String, Option<String>)> = self
+        let row = self
             .db
             .conn()
             .query_row(
-                "SELECT state, share_url FROM uploads WHERE composition_id=?1 AND kind='strip' AND state != 'cancelled' ORDER BY id DESC LIMIT 1",
+                "SELECT state, share_url, session_share_url FROM uploads WHERE composition_id=?1 AND kind='strip' AND state != 'cancelled' ORDER BY id DESC LIMIT 1",
                 [composition_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                share_status_from_row,
             )
             .optional()?;
-        Ok(row.map(|(state, share_url)| {
-            let qr_svg = share_url.as_deref().and_then(|u| share_qr_svg(u).ok());
-            ShareStatus { state: JobState::parse(&state), share_url, qr_svg }
-        }))
+        Ok(row.map(to_share_status))
     }
 
     /// Share link (and QR) of one upload, for clips that have no composition.
     pub fn share_status_of_upload(&self, upload_id: i64) -> Result<Option<ShareStatus>, QueueError> {
-        let row: Option<(String, Option<String>)> = self
+        let row = self
             .db
             .conn()
-            .query_row("SELECT state, share_url FROM uploads WHERE id=?1 AND state != 'cancelled'", [upload_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row("SELECT state, share_url, session_share_url FROM uploads WHERE id=?1 AND state != 'cancelled'", [upload_id], share_status_from_row)
             .optional()?;
-        Ok(row.map(|(state, share_url)| {
-            let qr_svg = share_url.as_deref().and_then(|u| share_qr_svg(u).ok());
-            ShareStatus { state: JobState::parse(&state), share_url, qr_svg }
-        }))
+        Ok(row.map(to_share_status))
     }
 
     // ---- operator actions ------------------------------------------------------------------------
@@ -728,13 +787,14 @@ impl UploadQueue {
             .ok_or_else(|| UploadError::Permanent("the upload has no remote id".into()))?;
         let api = self.provider.api()?;
         let share = api.complete(&upload_id, &drive_file_id).await?;
+        let session_url = share.session_share_url.clone().filter(|u| !u.is_empty());
         let done = self
             .db
             .conn()
             .execute(
-                "UPDATE uploads SET state='done', share_id=?2, share_url=?3, last_error=NULL, next_attempt_at=NULL, finished_at=datetime('now'), updated_at=datetime('now')
+                "UPDATE uploads SET state='done', share_id=?2, share_url=?3, session_share_url=?4, last_error=NULL, next_attempt_at=NULL, finished_at=datetime('now'), updated_at=datetime('now')
                  WHERE id=?1 AND state='completing'",
-                params![id, share.share_id, share.share_url],
+                params![id, share.share_id, share.share_url, session_url],
             )
             .map_err(db_err)?;
         if done == 0 {
@@ -742,8 +802,10 @@ impl UploadQueue {
         }
         self.emit_transition(id);
         if let Some(composition_id) = job.composition_id {
-            if let Ok(qr_svg) = share_qr_svg(&share.share_url) {
-                self.emit(UploadEvent::Share { composition_id, share_url: share.share_url.clone(), qr_svg });
+            let covers_session = session_url.is_some();
+            let share_url = session_url.unwrap_or(share.share_url);
+            if let Ok(qr_svg) = share_qr_svg(&share_url) {
+                self.emit(UploadEvent::Share { composition_id, share_url, qr_svg, covers_session });
             }
         }
         Ok(())
@@ -767,6 +829,7 @@ impl UploadQueue {
                         size: job.size,
                         sha256: private.sha256.clone(),
                         kind: UploadKind::parse(&job.kind),
+                        session_key: private.session_key.clone(),
                     };
                     let created = api.create_upload(&req).await?;
                     self.db
@@ -1023,6 +1086,90 @@ mod tests {
         }
     }
 
+    // ---- guest sessions --------------------------------------------------------------------------
+
+    impl Fx {
+        fn session(&self, event: i64) -> i64 {
+            self.db.conn().execute("INSERT INTO sessions (event_id, started_at) VALUES (?1, 1)", [event]).unwrap();
+            self.db.conn().last_insert_rowid()
+        }
+        fn end_sessions(&self) {
+            self.db.conn().execute("UPDATE sessions SET ended_at = 2", []).unwrap();
+        }
+        async fn drain(&self) {
+            while matches!(self.q.tick().await.unwrap(), TickOutcome::Done { .. }) {}
+        }
+    }
+
+    #[tokio::test]
+    async fn every_file_of_one_guest_session_is_sent_with_the_same_session_key() {
+        let f = fx();
+        let ev = f.event();
+        let sid = f.session(ev);
+        let strip = f.composition(Some(ev), "s.jpg");
+        f.db.conn().execute("UPDATE compositions SET session_id = ?1 WHERE id = ?2", params![sid, strip]).unwrap();
+        let photo = f.capture(Some(ev), "p.jpg"); // no session column: the open session applies
+        f.reader.put("s.jpg", bytes(100, 1));
+        f.reader.put("p.jpg", bytes(100, 2));
+        f.reader.put("v.mp4", bytes(100, 3));
+        let mut overrides = f.events.get(ev).unwrap().overrides;
+        overrides.upload.raw_photos = Some(true);
+        f.events.update_overrides(ev, &serde_json::to_value(overrides).unwrap()).unwrap();
+        f.q.auto_enqueue_capture(photo).unwrap().unwrap();
+        f.end_sessions();
+        f.q.auto_enqueue_strip(strip).unwrap().unwrap();
+        f.q.auto_enqueue_session_video(ev, "v.mp4", Some(sid)).unwrap().unwrap();
+        f.q.enqueue(&f.photo(ev, "loose.jpg", bytes(100, 4))).unwrap();
+        f.drain().await;
+        let key = format!("{}-s{sid}", f.events.drive_event_key(ev).unwrap());
+        let mut sent: Vec<(String, Option<String>)> = f.api.created().into_iter().map(|r| (r.file_name, r.session_key)).collect();
+        sent.sort();
+        let want = |n: &str| (n.to_string(), Some(key.clone()));
+        assert_eq!(sent, vec![("loose.jpg".to_string(), None), want("p.jpg"), want("s.jpg"), want("v.mp4")]);
+        assert_eq!(f.api.created().iter().find(|r| r.file_name == "v.mp4").unwrap().kind, UploadKind::Video);
+    }
+
+    #[test]
+    fn the_session_video_follows_its_own_upload_policy_not_the_media_one() {
+        let f = fx();
+        let ev = f.event();
+        f.reader.put("v.mp4", bytes(100, 3));
+        assert!(f.q.auto_enqueue_media(ev, UploadKind::Video, "v.mp4", None).unwrap().is_none(), "clips are opt-in");
+        assert!(f.q.auto_enqueue_session_video(ev, "v.mp4", None).unwrap().is_some(), "on by default");
+        f.events.update_overrides(ev, &serde_json::json!({"upload": {"sessionVideo": false}})).unwrap();
+        f.reader.put("w.mp4", bytes(100, 4));
+        assert!(f.q.auto_enqueue_session_video(ev, "w.mp4", None).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_session_link_from_the_server_replaces_the_file_link_in_the_qr() {
+        let f = fx();
+        let ev = f.event();
+        f.api.set_session_share_url(Some("https://share.test/session/abc"));
+        let job = f.q.enqueue(&f.strip(ev, "s.jpg", bytes(100, 1))).unwrap().job;
+        f.drain().await;
+        let pushed = f.events_seen().into_iter().find_map(|e| match e {
+            UploadEvent::Share { share_url, covers_session, .. } => Some((share_url, covers_session)),
+            _ => None,
+        });
+        assert_eq!(pushed, Some(("https://share.test/session/abc".to_string(), true)));
+        let status = f.q.share_status(job.composition_id.unwrap()).unwrap().unwrap();
+        assert_eq!((status.share_url.as_deref(), status.covers_session), (Some("https://share.test/session/abc"), true));
+        assert_eq!(f.q.share_status_of_upload(job.id).unwrap().unwrap(), status);
+        assert_eq!(f.state_of(job.id).share_url.as_deref(), Some("https://share.test/s/up-1"), "the file link is kept");
+    }
+
+    #[tokio::test]
+    async fn without_a_session_link_the_qr_covers_only_its_file() {
+        let f = fx();
+        let ev = f.event();
+        f.api.set_session_share_url(Some(""));
+        let job = f.q.enqueue(&f.strip(ev, "s.jpg", bytes(100, 1))).unwrap().job;
+        f.drain().await;
+        let status = f.q.share_status(job.composition_id.unwrap()).unwrap().unwrap();
+        assert_eq!((status.share_url.as_deref(), status.covers_session), (Some("https://share.test/s/up-1"), false));
+    }
+
     // ---- backoff -------------------------------------------------------------------------------
 
     #[test]
@@ -1096,7 +1243,7 @@ mod tests {
         assert_eq!((created[0].file_name.as_str(), created[0].size, created[0].kind), ("s.jpg", 600 * 1024, UploadKind::Strip));
         assert_eq!(created[0].sha256.as_deref().map(str::len), Some(64));
         let share = f.events_seen().into_iter().find_map(|e| match e {
-            UploadEvent::Share { composition_id, share_url, qr_svg } => Some((composition_id, share_url, qr_svg)),
+            UploadEvent::Share { composition_id, share_url, qr_svg, .. } => Some((composition_id, share_url, qr_svg)),
             _ => None,
         });
         let (cid, url, svg) = share.expect("share event pushed");

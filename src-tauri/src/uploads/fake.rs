@@ -44,6 +44,7 @@ struct Inner {
     complete_faults: VecDeque<UploadError>,
     next_id: u32,
     calls: u32,
+    session_share_url: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -57,6 +58,10 @@ impl FakeDrive {
         self.0.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    /// What `complete` answers as the session-wide link.
+    pub fn set_session_share_url(&self, url: Option<&str>) {
+        self.lock().session_share_url = url.map(str::to_string);
+    }
     /// While offline every call fails with [`UploadError::Offline`].
     pub fn set_offline(&self, offline: bool) {
         self.lock().offline = offline;
@@ -212,6 +217,7 @@ impl UploadApi for FakeDrive {
             share_id: format!("share-{upload_id}"),
             share_url: format!("https://share.test/s/{upload_id}"),
             drive_file_id: Some(drive_file_id.into()),
+            session_share_url: g.session_share_url.clone(),
         })
     }
 }

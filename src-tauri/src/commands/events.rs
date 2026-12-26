@@ -97,7 +97,11 @@ pub fn get_active_event(state: State<'_, AppState>) -> Result<Option<Event>, Com
 
 /// Global settings overlaid with the active event's overrides: what the guest flow runs with.
 #[tauri::command]
-pub fn get_effective_settings(state: State<'_, AppState>) -> Result<EffectiveSettings, CommandError> {
+pub async fn get_effective_settings(state: State<'_, AppState>) -> Result<EffectiveSettings, CommandError> {
+    // Events assigned a design before themes existed get theirs here, once.
+    if let Some(id) = state.events.active_id() {
+        state.design.ensure_theme(id).await;
+    }
     Ok(state.events.effective_settings()?)
 }
 

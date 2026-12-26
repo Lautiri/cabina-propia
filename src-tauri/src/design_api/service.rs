@@ -12,7 +12,9 @@ use super::http::{HttpDesignApi, HttpOptions};
 use super::secret::SecretStore;
 use super::{ApiError, CancelToken, DesignApi, DesignSummary, GenerateParams, ProgressSink};
 use crate::db::Db;
+use crate::events::model::{Event, EventStatus};
 use crate::events::service::{EventError, EventService};
+use crate::events::theme_extract::extract_theme;
 use crate::printing::queue::Clock;
 
 #[derive(Debug, thiserror::Error)]
@@ -187,8 +189,64 @@ impl DesignService {
             .collect())
     }
 
+    /// Stores the event's theme from its overlay file. Decoding runs off the async runtime threads.
+    async fn store_theme(&self, event_id: i64, overlay_path: String) -> Result<(), DesignError> {
+        let theme = tokio::task::spawn_blocking(move || std::fs::read(overlay_path).ok().map(|png| extract_theme(&png))).await;
+        // A vanished file leaves the theme empty, to be retried once the design is cached again.
+        if let Ok(Some(theme)) = theme {
+            self.events.set_theme(event_id, Some(&theme))?;
+        }
+        Ok(())
+    }
+
+    /// Points the event at a cached overlay. The theme is derived once per design version: overlay files are
+    /// content-addressed, so a different path means different art.
+    async fn apply_design(&self, event_id: i64, remote_id: &str, path: &str) -> Result<Event, DesignError> {
+        let before = self.events.get(event_id)?;
+        let event = self.events.set_design(event_id, Some(remote_id), Some(path))?;
+        if event.status == EventStatus::Closed || (event.theme.is_some() && before.design_overlay_path.as_deref() == Some(path)) {
+            return Ok(event);
+        }
+        self.store_theme(event_id, path.to_string()).await?;
+        Ok(self.events.get(event_id)?)
+    }
+
+    /// Recomputes the theme of an event from its cached overlay.
+    pub async fn refresh_theme(&self, event_id: i64) -> Result<Event, DesignError> {
+        if let Some(path) = self.events.get(event_id)?.design_overlay_path {
+            self.store_theme(event_id, path).await?;
+        }
+        Ok(self.events.get(event_id)?)
+    }
+
+    /// Lazy backfill for events that have a design but no theme yet. Never fails the caller.
+    pub async fn ensure_theme(&self, event_id: i64) {
+        let Ok(event) = self.events.get(event_id) else { return };
+        if event.theme.is_some() || event.status == EventStatus::Closed {
+            return;
+        }
+        if let Some(path) = event.design_overlay_path
+            && let Err(e) = self.store_theme(event_id, path).await
+        {
+            eprintln!("theme extraction for event {event_id} failed: {e}");
+        }
+    }
+
     /// Downloads the overlay when missing or older than `known_version`, and stores it. Returns the entry.
+    /// A new version is applied right away to the open events that use the design.
     pub async fn cache_design(&self, remote_id: &str, known_version: Option<u32>, cancel: &CancelToken) -> Result<(CachedEntry, bool), DesignError> {
+        let (entry, downloaded) = self.download(remote_id, known_version, cancel).await?;
+        if downloaded {
+            for event in self.events.list()? {
+                if event.status != EventStatus::Closed && event.design_remote_id.as_deref() == Some(remote_id) {
+                    self.apply_design(event.id, remote_id, &entry.path).await?;
+                }
+            }
+        }
+        Ok((entry, downloaded))
+    }
+
+    async fn download(&self, remote_id: &str, known_version: Option<u32>, cancel: &CancelToken) -> Result<(CachedEntry, bool), DesignError> {
         if let (Some(v), Some(hit)) = (known_version, self.cache.touch(remote_id, Kind::Overlay)?) {
             if hit.version >= v {
                 return Ok((hit, false));
@@ -238,13 +296,21 @@ impl DesignService {
         let Some(remote_id) = remote_id else {
             return Ok(self.events.set_design(event_id, None, None)?);
         };
-        let entry = match self.cache_design(remote_id, None, cancel).await {
+        let entry = match self.download(remote_id, None, cancel).await {
             Ok((entry, _)) => entry,
             // Offline: accept an already cached design.
             Err(DesignError::Api(e)) if e.is_offline() => self.cached_design(remote_id)?.ok_or(DesignError::Api(e))?,
             Err(e) => return Err(e),
         };
-        Ok(self.events.set_design(event_id, Some(remote_id), Some(&entry.path))?)
+        self.apply_design(event_id, remote_id, &entry.path).await
+    }
+
+    /// The API did not deliver: keep using the cached overlay, if there is one.
+    async fn offline_fallback(&self, event_id: i64, remote_id: &str, cached: Option<CachedEntry>, reason: String) -> Result<PrefetchOutcome, DesignError> {
+        let Some(c) = cached else { return Ok(PrefetchOutcome::Missing { reason }) };
+        self.cache.touch(remote_id, Kind::Overlay)?;
+        self.apply_design(event_id, remote_id, &c.path).await?;
+        Ok(PrefetchOutcome::OfflineCache { path: c.path })
     }
 
     /// Makes sure an event's design is available locally; never fails because the network is down.
@@ -257,33 +323,23 @@ impl DesignService {
             Ok(api) => api.list_designs(cancel).await,
             Err(e) => Err(e),
         };
-        let fallback = |reason: String| -> Result<PrefetchOutcome, DesignError> {
-            match &cached {
-                Some(c) => {
-                    self.cache.touch(&remote_id, Kind::Overlay)?;
-                    self.events.set_design(event_id, Some(&remote_id), Some(&c.path))?;
-                    Ok(PrefetchOutcome::OfflineCache { path: c.path.clone() })
-                }
-                None => Ok(PrefetchOutcome::Missing { reason }),
-            }
-        };
         let remote_version = match remote {
             Ok(list) => list.iter().find(|d| d.id == remote_id).map(|d| d.version),
-            Err(e) => return fallback(e.code().to_string()),
+            Err(e) => return self.offline_fallback(event_id, &remote_id, cached, e.code().to_string()).await,
         };
         if let (Some(v), Some(c)) = (remote_version, &cached) {
             if c.version >= v {
                 self.cache.touch(&remote_id, Kind::Overlay)?;
-                self.events.set_design(event_id, Some(&remote_id), Some(&c.path))?;
+                self.apply_design(event_id, &remote_id, &c.path).await?;
                 return Ok(PrefetchOutcome::Fresh { path: c.path.clone() });
             }
         }
-        match self.cache_design(&remote_id, remote_version, cancel).await {
+        match self.download(&remote_id, remote_version, cancel).await {
             Ok((entry, _)) => {
-                self.events.set_design(event_id, Some(&remote_id), Some(&entry.path))?;
+                self.apply_design(event_id, &remote_id, &entry.path).await?;
                 Ok(PrefetchOutcome::Downloaded { path: entry.path })
             }
-            Err(DesignError::Api(e)) => fallback(e.code().to_string()),
+            Err(DesignError::Api(e)) => self.offline_fallback(event_id, &remote_id, cached, e.code().to_string()).await,
             Err(e) => Err(e),
         }
     }
@@ -376,6 +432,60 @@ mod tests {
 
     fn c() -> CancelToken {
         CancelToken::new()
+    }
+
+    fn solid_png(rgb: [u8; 3]) -> Vec<u8> {
+        let img = image::RgbImage::from_pixel(40, 40, image::Rgb(rgb));
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    #[tokio::test]
+    async fn assigning_a_design_stores_the_theme_derived_from_its_overlay() {
+        let f = fx();
+        f.api.put_design("navy", 1, solid_png([20, 30, 90]));
+        f.api.put_design("red", 1, solid_png([200, 20, 30]));
+        let id = event(&f, None);
+        let navy = f.svc.assign_design(id, Some("navy"), &c()).await.unwrap().theme.expect("theme");
+        assert_eq!(navy.bg, "#141e5a");
+        let red = f.svc.assign_design(id, Some("red"), &c()).await.unwrap().theme.expect("theme");
+        assert_eq!(red.bg, "#c8141e");
+        assert_eq!(f.svc.assign_design(id, None, &c()).await.unwrap().theme, None);
+    }
+
+    #[tokio::test]
+    async fn a_new_design_version_refreshes_the_theme_of_the_events_that_use_it() {
+        let f = fx();
+        f.api.put_design("d1", 1, solid_png([20, 30, 90]));
+        let id = event(&f, None);
+        f.svc.assign_design(id, Some("d1"), &c()).await.unwrap();
+        f.api.put_design("d1", 2, solid_png([200, 20, 30]));
+        f.svc.cache_design("d1", Some(2), &c()).await.unwrap();
+        let ev = f.events.get(id).unwrap();
+        assert_eq!(ev.theme.unwrap().bg, "#c8141e");
+        assert!(std::path::Path::new(&ev.design_overlay_path.unwrap()).is_file());
+        f.api.put_design("d1", 3, solid_png([0, 100, 0]));
+        f.svc.prefetch_for_event(id, &c()).await.unwrap();
+        assert_eq!(f.events.get(id).unwrap().theme.unwrap().bg, "#006400");
+    }
+
+    #[tokio::test]
+    async fn an_event_with_a_design_but_no_theme_gets_one_lazily_and_refresh_recomputes_it() {
+        let f = fx();
+        f.api.put_design("d1", 1, solid_png([20, 30, 90]));
+        let (entry, _) = f.svc.cache_design("d1", None, &c()).await.unwrap();
+        let id = event(&f, None);
+        f.events.set_design(id, Some("d1"), Some(&entry.path)).unwrap();
+        assert_eq!(f.events.get(id).unwrap().theme, None);
+        f.svc.ensure_theme(id).await;
+        assert_eq!(f.events.get(id).unwrap().theme.unwrap().bg, "#141e5a");
+        f.events.set_theme(id, Some(&crate::events::theme::EventTheme::veko())).unwrap();
+        f.svc.ensure_theme(id).await;
+        assert_eq!(f.events.get(id).unwrap().theme, Some(crate::events::theme::EventTheme::veko()), "an existing theme is kept");
+        assert_eq!(f.svc.refresh_theme(id).await.unwrap().theme.unwrap().bg, "#141e5a");
+        let bare = event(&f, None);
+        assert_eq!(f.svc.refresh_theme(bare).await.unwrap().theme, None, "no design, no theme");
     }
 
     #[tokio::test]

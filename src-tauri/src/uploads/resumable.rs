@@ -270,7 +270,7 @@ mod tests {
     // ---- driver against the fake -------------------------------------------------------------
 
     async fn session(api: &FakeDrive, size: u64) -> String {
-        let req = CreateUploadRequest { event_id: "e".into(), file_name: "a.jpg".into(), mime_type: "image/jpeg".into(), size, sha256: None, kind: UploadKind::Strip };
+        let req = CreateUploadRequest { event_id: "e".into(), file_name: "a.jpg".into(), mime_type: "image/jpeg".into(), size, sha256: None, kind: UploadKind::Strip, session_key: None };
         use crate::uploads::UploadApi;
         api.create_upload(&req).await.unwrap().session_uri
     }
