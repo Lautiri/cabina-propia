@@ -474,7 +474,7 @@ fn tapped(f: &Fx) -> bool {
 fn a_session_video_records_from_the_tap_and_is_finished_by_the_worker() {
     let f = fx(vec![Behavior::Ok { bytes: 500 }]);
     let session = open_session(&f.db);
-    let id = f.q.start_session_video(Some(1)).unwrap();
+    let id = f.q.start_session_video(Some(1), Some(session)).unwrap();
     let live = f.q.get(id).unwrap();
     assert_eq!((live.kind.as_str(), live.state, live.phase.as_deref(), live.session_id), ("session", JobState::Encoding, Some("recording"), Some(session)));
     camera_frames(&f.source, 3);
@@ -501,9 +501,20 @@ fn a_session_video_records_from_the_tap_and_is_finished_by_the_worker() {
 }
 
 #[test]
+fn a_session_video_belongs_to_the_session_it_was_started_for_and_never_to_another_open_one() {
+    let f = fx(vec![Behavior::Ok { bytes: 500 }]);
+    let own = open_session(&f.db);
+    let _someone_else = open_session(&f.db);
+    let id = f.q.start_session_video(Some(1), Some(own)).unwrap();
+    assert_eq!(f.q.get(id).unwrap().session_id, Some(own));
+    let unknown = f.q.start_session_video(Some(1), None).unwrap();
+    assert_eq!(f.q.get(unknown).unwrap().session_id, None);
+}
+
+#[test]
 fn a_session_video_is_uploaded_only_once_the_guest_accepts_it() {
     let f = fx(vec![Behavior::Ok { bytes: 500 }]);
-    let id = f.q.start_session_video(Some(1)).unwrap();
+    let id = f.q.start_session_video(Some(1), None).unwrap();
     camera_frames(&f.source, 2);
     f.q.finish_session_video(id).unwrap();
     assert_eq!(f.q.tick().unwrap(), TickOutcome::Done { job_id: id });
@@ -519,11 +530,11 @@ fn a_session_video_is_uploaded_only_once_the_guest_accepts_it() {
 #[test]
 fn an_accepted_session_video_still_uploads_when_encoding_ends_after_the_next_guest_started() {
     let f = fx(vec![Behavior::Ok { bytes: 500 }, Behavior::Ok { bytes: 500 }]);
-    let accepted = f.q.start_session_video(Some(1)).unwrap();
+    let accepted = f.q.start_session_video(Some(1), None).unwrap();
     camera_frames(&f.source, 2);
     f.q.finish_session_video(accepted).unwrap();
     assert!(f.q.release_session_video(accepted).unwrap().outputs.is_empty());
-    let next = f.q.start_session_video(Some(1)).unwrap();
+    let next = f.q.start_session_video(Some(1), None).unwrap();
 
     assert_eq!(f.q.tick().unwrap(), TickOutcome::Done { job_id: accepted });
     assert!(f.q.get(accepted).unwrap().outputs[0].upload_id.is_some());
@@ -542,7 +553,7 @@ fn only_session_videos_are_released() {
 fn cancelling_a_session_video_before_or_after_finish_kills_ffmpeg_and_cleans_up() {
     for finish_first in [false, true] {
         let f = fx(vec![Behavior::Ok { bytes: 500 }]);
-        let id = f.q.start_session_video(Some(1)).unwrap();
+        let id = f.q.start_session_video(Some(1), None).unwrap();
         camera_frames(&f.source, 2);
         if finish_first {
             f.q.finish_session_video(id).unwrap();
@@ -559,8 +570,8 @@ fn cancelling_a_session_video_before_or_after_finish_kills_ffmpeg_and_cleans_up(
 #[test]
 fn a_new_session_video_replaces_a_stale_one() {
     let f = fx(vec![Behavior::Ok { bytes: 500 }]);
-    let first = f.q.start_session_video(Some(1)).unwrap();
-    let second = f.q.start_session_video(Some(1)).unwrap();
+    let first = f.q.start_session_video(Some(1), None).unwrap();
+    let second = f.q.start_session_video(Some(1), None).unwrap();
     assert_eq!(f.q.get(first).unwrap().state, JobState::Cancelled);
     assert_eq!(f.q.get(second).unwrap().state, JobState::Encoding);
     assert!(tapped(&f));
@@ -569,10 +580,10 @@ fn a_new_session_video_replaces_a_stale_one() {
 #[test]
 fn app_exit_kills_unfinished_session_videos_and_removes_their_files() {
     let f = fx(vec![Behavior::Ok { bytes: 500 }]);
-    let waiting = f.q.start_session_video(Some(1)).unwrap();
+    let waiting = f.q.start_session_video(Some(1), None).unwrap();
     camera_frames(&f.source, 2);
     f.q.finish_session_video(waiting).unwrap();
-    let live = f.q.start_session_video(Some(1)).unwrap();
+    let live = f.q.start_session_video(Some(1), None).unwrap();
     camera_frames(&f.source, 2);
     f.q.shutdown_sessions();
     assert!(!tapped(&f));
@@ -586,7 +597,7 @@ fn app_exit_kills_unfinished_session_videos_and_removes_their_files() {
 #[test]
 fn a_session_video_without_frames_fails_and_enqueue_refuses_the_kind() {
     let f = fx(vec![Behavior::Ok { bytes: 500 }]);
-    let id = f.q.start_session_video(Some(1)).unwrap();
+    let id = f.q.start_session_video(Some(1), None).unwrap();
     f.q.finish_session_video(id).unwrap();
     assert_eq!(f.q.tick().unwrap(), TickOutcome::Failed { job_id: id });
     assert!(f.q.get(id).unwrap().last_error.unwrap().contains("no frames"));
@@ -597,7 +608,7 @@ fn a_session_video_without_frames_fails_and_enqueue_refuses_the_kind() {
 fn a_session_video_is_refused_when_the_disk_is_nearly_full() {
     let f = fx(vec![]);
     *f.disk.0.lock().unwrap() = Some(1024);
-    assert!(matches!(f.q.start_session_video(Some(1)), Err(MediaError::LowDisk { .. })));
+    assert!(matches!(f.q.start_session_video(Some(1), None), Err(MediaError::LowDisk { .. })));
     assert!(!tapped(&f));
 }
 
@@ -626,7 +637,7 @@ fn session_video_real() {
         Arc::new(SystemClock),
         MediaConfig::new(dir.path().to_path_buf()),
     );
-    let id = q.start_session_video(Some(1)).unwrap();
+    let id = q.start_session_video(Some(1), None).unwrap();
     let tap = source.session_tap.lock().unwrap().clone().unwrap();
     for i in 0..90u32 {
         tap.on_frame(&crate::capture::fake::FakeCamera::render(1920, 1080, i as u8));

@@ -92,9 +92,9 @@ async fn on_queue<T: Send + 'static>(
 
 /// Starts recording what happens between photos for the active event's guest session.
 #[tauri::command]
-pub async fn start_session_video(state: State<'_, AppState>) -> Result<SessionRecording, CommandError> {
+pub async fn start_session_video(state: State<'_, AppState>, session_id: Option<i64>) -> Result<SessionRecording, CommandError> {
     let event_id = state.events.active_id();
-    let recording_id = on_queue(state.media.clone(), move |q| q.start_session_video(event_id)).await?;
+    let recording_id = on_queue(state.media.clone(), move |q| q.start_session_video(event_id, session_id)).await?;
     Ok(SessionRecording { recording_id })
 }
 

@@ -16,6 +16,7 @@ function setup(patch: Partial<SessionVideoDeps> = {}) {
     finish: vi.fn(async () => ({ jobId: 3 })),
     cancel: vi.fn(async () => undefined),
     cancelJob: vi.fn(async () => undefined),
+    sessionId: vi.fn(async (session: number) => session * 100),
     release: vi.fn(async () => job(null)),
     waitClip: vi.fn(async () => CLIP),
     ...patch,
@@ -37,9 +38,12 @@ describe("session video recorder", () => {
   });
 
   it("cancels the recording, even one still starting", async () => {
-    const { video, deps, report } = setup();
+    let started!: (r: { recordingId: string }) => void;
+    const { video, deps, report } = setup({ start: vi.fn(() => new Promise<{ recordingId: string }>((r) => (started = r))) });
     video.start(1);
+    await tick();
     video.cancel();
+    started({ recordingId: "r1" });
     await tick();
     expect(deps.cancel).toHaveBeenCalledWith("r1");
     expect(report.recording).not.toHaveBeenCalled();
@@ -60,6 +64,7 @@ describe("session video recorder", () => {
   it("replaces the previous take on restart", async () => {
     const { video, deps, report } = setup();
     video.start(1);
+    await tick();
     video.start(1);
     video.finish();
     await tick();
@@ -144,6 +149,37 @@ describe("session video recorder", () => {
     encoded({ ...CLIP, uploadId: null as never });
     await tick();
     expect(report.ready).toHaveBeenLastCalledWith(1, { ...CLIP, uploadId: 9 });
+  });
+
+  it("records under the guest's own persisted session", async () => {
+    const { video, deps } = setup();
+    video.start(2);
+    expect(deps.sessionId).toHaveBeenCalledWith(2);
+    await tick();
+    expect(deps.start).toHaveBeenCalledWith(200);
+  });
+
+  it("records without a session when it is unknown", async () => {
+    const { video, deps } = setup({ sessionId: async () => null });
+    video.start(1);
+    await tick();
+    expect(deps.start).toHaveBeenCalledWith(null);
+  });
+
+  it("never starts a take cancelled or retaken while its session resolves", async () => {
+    const pending: ((id: number) => void)[] = [];
+    const { video, deps, report } = setup({ sessionId: () => new Promise<number>((r) => pending.push(r)) });
+    video.start(1);
+    video.cancel();
+    video.start(2);
+    video.start(2);
+    video.finish();
+    pending.forEach((resolve, i) => resolve(i));
+    await tick();
+    expect(deps.start).toHaveBeenCalledTimes(1);
+    expect(deps.cancel).not.toHaveBeenCalled();
+    expect(deps.finish).toHaveBeenCalledWith("r1");
+    expect(report.recording.mock.calls).toEqual([[2, true]]);
   });
 
   it("swallows and logs an unavailable recorder", async () => {

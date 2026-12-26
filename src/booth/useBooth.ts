@@ -54,7 +54,7 @@ export function useBooth(settings: BoothSettings, slots: number, deviceId: strin
         return runClip({ kind, seconds, sessionId, mirror: live.current.settings.mirrorPreview }, onProgress, onQueued);
       },
       cancelClip: (jobId) => cancelMediaJob(jobId),
-      sessionVideo: tauriSessionVideo(cancelMediaJob, {
+      sessionVideo: tauriSessionVideo(cancelMediaJob, async (session) => (await trackerRef.current?.sessionId(session)) ?? null, {
         recording: (session, on) => send({ type: "videoRecording", session, on }),
         ready: (session, clip) => send({ type: "videoReady", session, clip }),
       }),

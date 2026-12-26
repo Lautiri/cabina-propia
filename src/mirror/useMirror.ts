@@ -99,7 +99,7 @@ export function useMirror(
         return runClip({ kind, seconds, sessionId, mirror: live.current.flow.mirrorPreview }, onProgress, onQueued);
       },
       cancelClip: (jobId) => cancelMediaJob(jobId),
-      sessionVideo: tauriSessionVideo(cancelMediaJob, {
+      sessionVideo: tauriSessionVideo(cancelMediaJob, async (session) => (await trackerRef.current?.sessionId(session)) ?? null, {
         recording: (session, on) => send({ type: "videoRecording", session, on }),
         ready: (session, clip) => send({ type: "videoReady", session, clip }),
       }),

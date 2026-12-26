@@ -341,9 +341,9 @@ impl MediaQueue {
         self.sessions.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Starts recording the preview for the current guest session; returns the job id. A recording the UI
-    /// never finished is cancelled first.
-    pub fn start_session_video(&self, event_id: Option<i64>) -> Result<i64, MediaError> {
+    /// Starts recording the preview for guest session `session_id` (`None` when unknown: the video then belongs
+    /// to no guest); returns the job id. A recording the UI never finished is cancelled first.
+    pub fn start_session_video(&self, event_id: Option<i64>, session_id: Option<i64>) -> Result<i64, MediaError> {
         let st = settings::load(&self.db);
         self.check_disk(&st)?;
         let stale = self.sessions().live.as_ref().map(|(id, _)| *id);
@@ -356,13 +356,6 @@ impl MediaQueue {
             let mut sessions = self.sessions();
             let id = {
                 let conn = self.db.conn();
-                let session_id: Option<i64> = conn
-                    .query_row(
-                        "SELECT id FROM sessions WHERE event_id=?1 AND ended_at IS NULL AND source='guest' ORDER BY id DESC LIMIT 1",
-                        [event_id],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
                 let now = self.clock.now_ms();
                 conn.execute(
                     "INSERT INTO media_jobs (event_id, session_id, kind, spec, state, phase, enqueued_at, started_at) VALUES (?1, ?2, ?3, ?4, 'encoding', 'recording', ?5, ?5)",

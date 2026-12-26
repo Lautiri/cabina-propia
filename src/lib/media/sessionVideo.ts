@@ -9,14 +9,16 @@ import { resultFromJob, type ClipResult, type MediaJobDto } from "./clip";
 
 export type RecordingId = string | number;
 
-export const startSessionVideo = () => invoke<{ recordingId: RecordingId }>("start_session_video");
+export const startSessionVideo = (sessionId: number | null) => invoke<{ recordingId: RecordingId }>("start_session_video", { sessionId });
 export const finishSessionVideo = (recordingId: RecordingId) => invoke<{ jobId: number }>("finish_session_video", { recordingId });
 export const cancelSessionVideo = (recordingId: RecordingId) => invoke<void>("cancel_session_video", { recordingId });
 /** The guest kept the take: without this the encoded file is never uploaded. */
 export const releaseSessionVideo = (jobId: number) => invoke<MediaJobDto>("release_session_video", { jobId });
 
 export interface SessionVideoDeps {
-  start(): Promise<{ recordingId: RecordingId }>;
+  /** Persisted id of a machine session, bound to that guest when asked; `null` when unknown. */
+  sessionId(session: number): Promise<number | null>;
+  start(sessionId: number | null): Promise<{ recordingId: RecordingId }>;
   finish(recordingId: RecordingId): Promise<{ jobId: number }>;
   cancel(recordingId: RecordingId): Promise<unknown>;
   cancelJob(jobId: number): Promise<unknown>;
@@ -84,16 +86,22 @@ export function createSessionVideoRecorder(
       // A finished take of another guest keeps encoding; only an unfinished one or a retake replaces it.
       if (take && !take.accepted && (!take.finishing || take.session === session)) drop(take);
       const t: Take = { session, finishing: false, dropped: false, accepted: false, jobId: null, uploadId: null, recording: Promise.resolve(null) };
-      t.recording = deps.start().then(
-        ({ recordingId }) => {
-          if (!t.dropped) report.recording(session, true);
-          return recordingId;
-        },
-        (e: unknown) => {
-          log("session video: unavailable", e);
-          return null;
-        },
-      );
+      // Asked now, so the answer stays this guest's however late it arrives.
+      t.recording = deps
+        .sessionId(session)
+        .catch(() => null)
+        .then(async (id) => {
+          // Cancelled or retaken meanwhile: nothing was started, so there is nothing to undo.
+          if (t.dropped) return null;
+          try {
+            const { recordingId } = await deps.start(id);
+            if (!t.dropped) report.recording(session, true);
+            return recordingId;
+          } catch (e) {
+            log("session video: unavailable", e);
+            return null;
+          }
+        });
       take = t;
     },
     finish() {
@@ -138,8 +146,12 @@ export function createSessionVideoRecorder(
 export type SessionVideoRecorder = ReturnType<typeof createSessionVideoRecorder>;
 
 /** The recorder wired to the Tauri commands; `cancelJob` is the media queue's cancel. */
-export const tauriSessionVideo = (cancelJob: (jobId: number) => Promise<unknown>, report: SessionVideoReport) =>
+export const tauriSessionVideo = (
+  cancelJob: (jobId: number) => Promise<unknown>,
+  sessionId: SessionVideoDeps["sessionId"],
+  report: SessionVideoReport,
+) =>
   createSessionVideoRecorder(
-    { start: startSessionVideo, finish: finishSessionVideo, cancel: cancelSessionVideo, cancelJob, release: releaseSessionVideo, waitClip: waitMediaClip },
+    { sessionId, start: startSessionVideo, finish: finishSessionVideo, cancel: cancelSessionVideo, cancelJob, release: releaseSessionVideo, waitClip: waitMediaClip },
     report,
   );
