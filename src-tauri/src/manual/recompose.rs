@@ -55,7 +55,7 @@ pub enum PlanError {
 }
 
 /// `allowed` = captures the operator may use besides the original ones (same session).
-/// `new_layout_photos` = photo count of the target layout or template, when it may differ from the original's.
+/// `new_layout_photos` = photo count the new version needs (saved template or target layout); `None` keeps the original's.
 pub fn plan(orig: &Original, edit: &RecomposeEdit, allowed: &[i64], new_layout_photos: Option<usize>) -> Result<ComposeRequest, PlanError> {
     let layout_changed = edit.layout_id.as_deref().is_some_and(|l| l != orig.layout_id);
     let options_changed = edit.grading.is_some() || edit.grayscale.is_some() || edit.duplicate_2up.is_some();
@@ -189,13 +189,9 @@ pub fn recompose(db: &Db, svc: &CompositionService, now_ms: i64, id: i64, edit: 
         let allowed: Vec<i64> = alternatives(&conn, &orig, 500)?.into_iter().map(|c| c.id).collect();
         (orig, allowed)
     };
-    // A saved template decides the count whatever the layout says.
-    let photos = match (svc.template_photo_count(orig.event_id)?, edit.layout_id.as_deref()) {
-        (Some(n), _) => Some(n),
-        (None, Some(l)) if l != orig.layout_id => Some(svc.layout_photo_count(l)?),
-        _ => None,
-    };
-    let req = plan(&orig, edit, &allowed, photos)?;
+    // Same count the operator's slot list shows: the saved template's, else the target layout's.
+    let photos = svc.photo_count(orig.event_id, edit.layout_id.as_deref().unwrap_or(&orig.layout_id))?;
+    let req = plan(&orig, edit, &allowed, Some(photos))?;
     let record = svc.compose_strip(&req)?;
     audit::record(
         &db.conn(),
@@ -383,7 +379,15 @@ mod tests {
         doc.layers.push(fourth);
         store.save(1, &doc).unwrap();
         let v2 = recompose(&db, &svc, 5, first.id, &RecomposeEdit { grayscale: Some(true), ..Default::default() }).unwrap();
-        let used: String = db.conn().query_row("SELECT capture_ids FROM compositions WHERE id = ?1", [v2.id], |r| r.get(0)).unwrap();
-        assert_eq!(serde_json::from_str::<Vec<i64>>(&used).unwrap(), caps);
+        let used = |id: i64| -> Vec<i64> {
+            let json: String = db.conn().query_row("SELECT capture_ids FROM compositions WHERE id = ?1", [id], |r| r.get(0)).unwrap();
+            serde_json::from_str(&json).unwrap()
+        };
+        assert_eq!(used(v2.id), caps);
+
+        // Without the template the layout counts again, so the operator's slot list and the strip agree.
+        store.reset(1).unwrap();
+        let v3 = recompose(&db, &svc, 6, v2.id, &RecomposeEdit { grayscale: Some(false), ..Default::default() }).unwrap();
+        assert_eq!(used(v3.id), caps[..3]);
     }
 }
