@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { verifyOperatorPin } from "../lib/booth/api";
 import type { TFunction } from "../lib/booth/i18n";
-import { pinLockSeconds } from "../lib/booth/operator";
+import { pinAttempts, pinLockSeconds, resetPinAttempts } from "../lib/booth/operator";
 import { useIdleTimeout } from "./useIdleTimeout";
 
 interface Props {
@@ -14,8 +14,7 @@ const MAX_LEN = 8;
 
 export default function PinDialog({ t, onSuccess, onCancel }: Props) {
   const [pin, setPin] = useState("");
-  const [failures, setFailures] = useState(0);
-  const [lockedUntil, setLockedUntil] = useState(0);
+  const [lockedUntil, setLockedUntil] = useState(pinAttempts.lockedUntil);
   const [now, setNow] = useState(Date.now());
   const [wrong, setWrong] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -35,19 +34,22 @@ export default function PinDialog({ t, onSuccess, onCancel }: Props) {
     setBusy(true);
     try {
       if (await verifyOperatorPin(pin)) {
+        resetPinAttempts();
         onSuccess();
         return;
       }
-      const f = failures + 1;
-      setFailures(f);
+      pinAttempts.failures += 1;
       setWrong(true);
-      const lock = pinLockSeconds(f);
-      if (lock > 0) setLockedUntil(Date.now() + lock * 1000);
+      const lock = pinLockSeconds(pinAttempts.failures);
+      if (lock > 0) {
+        pinAttempts.lockedUntil = Date.now() + lock * 1000;
+        setLockedUntil(pinAttempts.lockedUntil);
+      }
     } finally {
       setPin("");
       setBusy(false);
     }
-  }, [busy, locked, pin, failures, onSuccess]);
+  }, [busy, locked, pin, onSuccess]);
 
   const press = useCallback(
     (d: string) => {

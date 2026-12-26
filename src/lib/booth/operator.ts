@@ -21,3 +21,11 @@ export function pinLockSeconds(failures: number): number {
   if (failures >= 5) return 30;
   return 0;
 }
+
+/** Failed PIN attempts of this run. Kept here so closing and reopening the pad cannot reset the lockout. */
+export const pinAttempts = { failures: 0, lockedUntil: 0 };
+
+export function resetPinAttempts() {
+  pinAttempts.failures = 0;
+  pinAttempts.lockedUntil = 0;
+}

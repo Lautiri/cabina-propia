@@ -9,6 +9,7 @@ vi.mock("../lib/booth/api", () => ({
 
 import Launcher from "./Launcher";
 import PinDialog from "./PinDialog";
+import { resetPinAttempts } from "../lib/booth/operator";
 
 afterEach(cleanup);
 const t = makeT("es");
@@ -43,6 +44,27 @@ describe("PinDialog", () => {
     for (const d of ["9", "9", "9", "9"]) fireEvent.click(screen.getByRole("button", { name: d }));
     fireEvent.click(enter);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain(t("pinWrong")));
+  });
+
+  it("keeps the failed attempts and the lockout across cancel and reopen", async () => {
+    resetPinAttempts();
+    const fail = async () => {
+      for (const d of ["9", "9", "9", "9"]) fireEvent.click(screen.getByRole("button", { name: d }));
+      fireEvent.click(screen.getByRole("button", { name: t("pinEnter") }));
+      await waitFor(() => expect(screen.getByRole("alert").textContent).not.toBe(" "));
+    };
+    const open = () => render(<PinDialog t={t} onSuccess={() => undefined} onCancel={() => undefined} />);
+    open();
+    for (let i = 0; i < 3; i++) await fail();
+    cleanup();
+    open();
+    await fail();
+    await fail();
+    cleanup();
+    open();
+    expect(screen.getByRole("alert").textContent).toBe(t("pinLocked", { s: 30 }));
+    expect((screen.getByRole("button", { name: "1" }) as HTMLButtonElement).disabled).toBe(true);
+    resetPinAttempts();
   });
 
   it("cancels", () => {
