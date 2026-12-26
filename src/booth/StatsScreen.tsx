@@ -24,7 +24,8 @@ interface Props {
   t: TFunction;
   /** `null` = global. */
   initialEventId: number | null;
-  onClose: () => void;
+  /** Absent when the screen is a module of the panel. */
+  onClose?: () => void;
 }
 
 const msg = (e: unknown) => String(e instanceof Error ? e.message : e);
@@ -113,8 +114,9 @@ export default function StatsScreen({ t, initialEventId, onClose }: Props) {
 
   const clipTotal = stats ? Object.values(stats.clipsByKind ?? {}).reduce((a, b) => a + b, 0) : 0;
   const errorEntries = stats ? Object.entries(stats.errorsByKind) : [];
+  const Root = onClose ? "main" : "div";
   return (
-    <main className="settings op-settings">
+    <Root className={onClose ? "settings op-settings" : "op-settings sh-module"}>
       <TopBar
         eyebrow={t("statsScope")}
         title={t("statsTitle")}
@@ -206,6 +208,6 @@ export default function StatsScreen({ t, initialEventId, onClose }: Props) {
           </section>
         </>
       )}
-    </main>
+    </Root>
   );
 }

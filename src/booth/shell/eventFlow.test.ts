@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { EventRecord } from "../../lib/booth/events";
-import { emptyForm, formToInput } from "../../lib/booth/events";
+import { makeEvent } from "./testEvent";
 import {
   activeEvent,
   buildNewEvent,
@@ -11,22 +10,6 @@ import {
   searchEvents,
   timeRange,
 } from "./eventFlow";
-
-export function makeEvent(patch: Partial<EventRecord> = {}): EventRecord {
-  return {
-    ...formToInput({ ...emptyForm("10X15-1"), name: "Fiesta" }),
-    id: 1,
-    status: "draft",
-    designRemoteId: null,
-    designOverlayPath: null,
-    driveFolderId: null,
-    driveFolderUrl: null,
-    theme: null,
-    createdAt: "2026-01-01 00:00:00",
-    updatedAt: "2026-01-01 00:00:00",
-    ...patch,
-  };
-}
 
 describe("choiceFor", () => {
   const draft = makeEvent({ id: 2 });
