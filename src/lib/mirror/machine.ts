@@ -32,6 +32,10 @@ export interface MirrorConfig {
   /** Anything but `strip` replaces the photo shots with one clip. */
   experience: Experience;
   videoSeconds: number;
+  /** Length of the print show that replaces the farewell; null when nothing prints. */
+  showMs: number | null;
+  /** Record what happens between photos (photo strip only). */
+  sessionVideo: boolean;
 }
 
 export const REVEAL_MS = 4_000;
@@ -49,6 +53,8 @@ export interface MirrorConfigInput {
   copies: number;
   experience?: Experience;
   videoSeconds?: number;
+  printShowSeconds?: number;
+  sessionVideo?: boolean;
 }
 
 export function buildMirrorConfig(i: MirrorConfigInput): MirrorConfig {
@@ -66,6 +72,8 @@ export function buildMirrorConfig(i: MirrorConfigInput): MirrorConfig {
     copies: i.copies,
     experience: i.experience ?? "strip",
     videoSeconds: i.videoSeconds ?? 10,
+    showMs: i.print && (i.experience ?? "strip") === "strip" && i.printShowSeconds !== undefined ? i.printShowSeconds * 1000 : null,
+    sessionVideo: (i.sessionVideo ?? false) && (i.experience ?? "strip") === "strip",
   };
 }
 
@@ -87,6 +95,11 @@ export interface MirrorState {
   clipProgress: number;
   /** The finished clip shown in the reveal and keyed by the thanks QR. */
   clip: ClipResult | null;
+  videoRecording: boolean;
+  /** The encoded session video, shown in the print show once ready. */
+  sessionClip: ClipResult | null;
+  /** A take was requested for this session (it starts with the first countdown). */
+  videoRequested: boolean;
   /** Id of the only timer allowed to move the machine. */
   timerId: number;
   phaseSince: number;
@@ -96,6 +109,10 @@ export type MirrorEvent = { now: number } & (
   | { type: "trigger" }
   | { type: "timer"; id: number }
   | { type: "reset" }
+  /** Leaves the print show before its time is up. */
+  | { type: "done" }
+  | { type: "videoRecording"; session: number; on: boolean }
+  | { type: "videoReady"; session: number; clip: ClipResult }
   | { type: "cameraStatus"; ok: boolean }
   | { type: "configChanged"; config: MirrorConfig }
   | { type: "shareState"; share: ShareHold }
@@ -117,7 +134,10 @@ export type MirrorEffect =
   | { type: "recordClip"; kind: ClipKind; seconds: number; session: number }
   | { type: "compose"; captureIds: number[]; session: number }
   | { type: "print"; compositionId: number; copies: number; session: number }
-  | { type: "sound"; cue: SoundCue };
+  | { type: "sound"; cue: SoundCue }
+  | { type: "startSessionVideo"; session: number }
+  | { type: "finishSessionVideo" }
+  | { type: "cancelSessionVideo" };
 
 type Result = [MirrorState, MirrorEffect[]];
 
@@ -138,15 +158,24 @@ export function initialMirrorState(config: MirrorConfig, now = 0): MirrorState {
     share: "off",
     clipProgress: 0,
     clip: null,
+    videoRecording: false,
+    sessionClip: null,
+    videoRequested: false,
     timerId: 0,
     phaseSince: now,
   };
 }
 
+/** Phases where leaving means nobody will take the session home. */
+const DISCARDABLE: MirrorPhase[] = ["script", "capturing", "composing", "error"];
+
 function toAttract(s: MirrorState, now: number, bumpSession: boolean): Result {
+  const effects: MirrorEffect[] = [{ type: "clearTimer" }];
+  // The error screen already discarded its take.
+  if (s.videoRequested && s.phase !== "error" && DISCARDABLE.includes(s.phase)) effects.push({ type: "cancelSessionVideo" });
   return [
     { ...initialMirrorState(s.config, now), session: s.session + (bumpSession ? 1 : 0), cameraOk: s.cameraOk, timerId: s.timerId + 1 },
-    [{ type: "clearTimer" }],
+    effects,
   ];
 }
 
@@ -158,18 +187,24 @@ function withTimer(s: MirrorState, ms: number, effects: MirrorEffect[] = []): Re
 const soundFx = (cue: SoundCue | null): MirrorEffect[] => (cue ? [{ type: "sound", cue }] : NONE);
 
 function enterError(s: MirrorState, kind: ErrorKind, now: number): Result {
-  const next: MirrorState = { ...s, phase: "error", error: kind, phaseSince: now };
-  return withTimer(next, s.config.errorMs, [{ type: "clearTimer" }]);
+  const next: MirrorState = { ...s, phase: "error", error: kind, videoRecording: false, sessionClip: null, phaseSince: now };
+  const effects: MirrorEffect[] = [{ type: "clearTimer" }];
+  if (s.videoRequested) effects.push({ type: "cancelSessionVideo" });
+  return withTimer(next, s.config.errorMs, effects);
 }
 
 /** Moves to plan step `index`, or to composing when the plan is exhausted. */
 function advance(s: MirrorState, index: number, now: number): Result {
   const step = s.config.plan[index];
   if (!step) {
-    return [
-      { ...s, phase: "composing", stepIndex: index, phaseSince: now, timerId: s.timerId + 1 },
-      [{ type: "clearTimer" }, { type: "compose", captureIds: s.captureIds.slice(0, s.config.slots), session: s.session }],
-    ];
+    const effects: MirrorEffect[] = [{ type: "clearTimer" }, { type: "compose", captureIds: s.captureIds.slice(0, s.config.slots), session: s.session }];
+    if (s.videoRequested) effects.push({ type: "finishSessionVideo" });
+    return [{ ...s, phase: "composing", stepIndex: index, videoRecording: false, phaseSince: now, timerId: s.timerId + 1 }, effects];
+  }
+  // The take begins with the first countdown (or the first photo when the script has none).
+  if (s.config.sessionVideo && !s.videoRequested && (step.kind === "count" || step.kind === "capture")) {
+    const [next, effects] = advance({ ...s, videoRequested: true }, index, now);
+    return [next, [{ type: "startSessionVideo", session: s.session }, ...effects]];
   }
   const clipKind = step.kind === "capture" ? clipKindOf(s.config.experience) : null;
   if (step.kind === "capture" && clipKind) {
@@ -189,6 +224,7 @@ function advance(s: MirrorState, index: number, now: number): Result {
 }
 
 function thanksTotal(s: MirrorState): number {
+  if (s.config.showMs !== null) return s.config.showMs;
   return s.share === "pending" || s.share === "ready" ? s.config.thanksQrMs : s.config.thanksMs;
 }
 
@@ -215,6 +251,17 @@ export function reduceMirror(s: MirrorState, e: MirrorEvent): Result {
     case "shareState":
       return s.phase === "thanks" ? stay({ ...s, share: e.share }) : stay(s);
 
+    case "done":
+      return s.phase === "thanks" ? enterCooldown(s, e.now) : stay(s);
+
+    case "videoRecording":
+      if (e.session !== s.session || s.phase === "attract" || e.on === s.videoRecording) return stay(s);
+      return stay({ ...s, videoRecording: e.on });
+
+    case "videoReady":
+      if (e.session !== s.session || s.phase === "attract") return stay(s);
+      return stay({ ...s, sessionClip: e.clip });
+
     case "trigger": {
       // Only a waiting mirror reacts: a trigger mid-session, during the cooldown or without a camera is dropped.
       if (s.phase !== "attract" || !s.cameraOk || s.config.plan.length === 0) return stay(s);
@@ -228,6 +275,9 @@ export function reduceMirror(s: MirrorState, e: MirrorEvent): Result {
         share: "off",
         clipProgress: 0,
         clip: null,
+        videoRecording: false,
+        sessionClip: null,
+        videoRequested: false,
       };
       return advance(started, 0, e.now);
     }

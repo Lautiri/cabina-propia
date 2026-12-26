@@ -21,6 +21,8 @@ const cfg: MachineConfig = {
   copies: 1,
   experience: "strip",
   videoSeconds: 10,
+  printShowMs: 45_000,
+  sessionVideo: false,
 };
 
 type Step = [BoothState, Effect[]];
@@ -256,46 +258,44 @@ describe("composing and printing", () => {
     expect(fx.some((f) => f.type === "print")).toBe(false);
   });
 
-  it("thanks on a successful print", () => {
+  const shown = (result: Partial<BoothEvent> = { ok: true } as Partial<BoothEvent>) => {
     let s = composing();
     s = apply(s, { type: "composeDone", session: s.session, compositionId: 7, now: T });
-    const [t] = run(s, { type: "printResult", session: s.session, ok: true, now: T });
-    expect(t.phase).toBe("thanks");
-    expect(t.printWarning).toBeNull();
+    return apply(s, { type: "printResult", session: s.session, now: 2000, ...result } as BoothEvent);
+  };
+
+  it("a successful print leaves the show running", () => {
+    expect(shown()).toMatchObject({ phase: "printing", printWarning: null });
   });
 
-  it("paper out still thanks the guest, keeps the composition and warns", () => {
-    let s = composing();
-    s = apply(s, { type: "composeDone", session: s.session, compositionId: 7, now: T });
-    const [t] = run(s, { type: "printResult", session: s.session, ok: false, reason: "paperOut", now: T });
-    expect(t.phase).toBe("thanks");
-    expect(t.printWarning).toBe("paperOut");
-    expect(t.compositionId).toBe(7);
+  it("paper out keeps the show and the composition and warns", () => {
+    expect(shown({ ok: false, reason: "paperOut" } as Partial<BoothEvent>)).toMatchObject({
+      phase: "printing",
+      printWarning: "paperOut",
+      compositionId: 7,
+    });
   });
 
-  it("other print failures also fall through to thanks with a generic warning", () => {
-    let s = composing();
-    s = apply(s, { type: "composeDone", session: s.session, compositionId: 7, now: T });
-    const [t] = run(s, { type: "printResult", session: s.session, ok: false, reason: "other", now: T });
-    expect(t.phase).toBe("thanks");
-    expect(t.printWarning).toBe("other");
-  });
-
-  it("returns to idle after the thanks duration", () => {
-    let s = composing();
-    s = apply(s, { type: "composeDone", session: s.session, compositionId: 7, now: T });
-    s = apply(s, { type: "printResult", session: s.session, ok: true, now: 2000 });
-    expect(apply(s, { type: "tick", now: 2000 + 7_999 }).phase).toBe("thanks");
-    expect(apply(s, { type: "tick", now: 2000 + 8_000 }).phase).toBe("idle");
+  it("other print failures keep the show with a generic warning", () => {
+    expect(shown({ ok: false, reason: "other" } as Partial<BoothEvent>)).toMatchObject({ phase: "printing", printWarning: "other" });
   });
 });
 
 describe("thanks with a share QR", () => {
+  // Strips end on the print show (see show.test.ts); the thanks screen now closes clip sessions.
   const thanks = () => {
-    let s = apply(capturedAll(), { type: "accept", now: T });
-    s = apply(s, { type: "composeDone", session: s.session, compositionId: 7, now: T });
-    return apply(s, { type: "printResult", session: s.session, ok: true, now: 2000 });
+    const started = apply(initialState({ ...cfg, experience: "video" }), { type: "start", now: T });
+    let s = started;
+    while (s.phase === "countdown") s = apply(s, { type: "countdownTick", now: T });
+    const clip = { jobId: 1, mediaId: 2, kind: "video" as const, width: 4, height: 3, uploadId: 3 };
+    s = apply(s, { type: "clipDone", session: s.session, clip, now: T });
+    return apply(s, { type: "accept", now: 2000 });
   };
+
+  it("returns to idle after the thanks duration", () => {
+    expect(apply(thanks(), { type: "tick", now: 2000 + 7_999 }).phase).toBe("thanks");
+    expect(apply(thanks(), { type: "tick", now: 2000 + 8_000 }).phase).toBe("idle");
+  });
 
   it("keeps thanks up longer while the QR is pending or ready so the guest can scan it", () => {
     for (const share of ["pending", "ready"] as const) {

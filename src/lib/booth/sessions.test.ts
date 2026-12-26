@@ -37,7 +37,7 @@ describe("deriveSessionEvents", () => {
     expect(out).toEqual([{ type: "start", session: 1 }]);
   });
 
-  it("completes the session on entering thanks with shots, retakes and copies", () => {
+  it("completes the session on entering the print show with shots, retakes and copies", () => {
     const { out } = drive([
       ...happyPath,
       { type: "accept" },
@@ -77,14 +77,14 @@ describe("deriveSessionEvents", () => {
     });
   });
 
-  it("does not finish twice when the thanks screen times out back to idle", () => {
+  it("does not finish twice when the print show times out back to idle", () => {
     const { s, out } = drive([
       ...happyPath,
       { type: "accept" },
       { type: "composeDone", session: 1, compositionId: 9 },
       { type: "printResult", session: 1, ok: true },
     ]);
-    const [idle] = reduce(s, { type: "tick", now: s.phaseSince + config.thanksMs });
+    const [idle] = reduce(s, { type: "tick", now: s.phaseSince + config.printShowMs });
     expect(idle.phase).toBe("idle");
     expect(deriveSessionEvents(s, idle)).toEqual([]);
     expect(out.filter((e) => e.type === "finish")).toHaveLength(1);

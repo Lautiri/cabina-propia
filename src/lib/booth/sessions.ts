@@ -21,13 +21,14 @@ export type SessionEvent =
 
 /**
  * - idle -> countdown: a session starts.
- * - entering thanks: it completed (the copies were queued for printing).
+ * - entering the print show (strips) or thanks (clips): it completed (the copies were queued for printing).
  * - any other phase -> idle (inactivity timeout, operator reset, error screen dismissed): it ended
  *   as `abandoned`, or `error` when the guest left from the error screen.
  */
 export function deriveSessionEvents(prev: BoothState, next: BoothState): SessionEvent[] {
   if (prev.phase === "idle" && next.phase === "countdown") return [{ type: "start", session: next.session }];
-  if (next.phase === "thanks" && prev.phase !== "thanks") {
+  const isFinal = (p: BoothState["phase"]) => p === "printing" || p === "thanks";
+  if (isFinal(next.phase) && !isFinal(prev.phase)) {
     return [
       {
         type: "finish",
@@ -42,7 +43,7 @@ export function deriveSessionEvents(prev: BoothState, next: BoothState): Session
       },
     ];
   }
-  if (next.phase === "idle" && prev.phase !== "idle" && prev.phase !== "thanks") {
+  if (next.phase === "idle" && prev.phase !== "idle" && !isFinal(prev.phase)) {
     const isError = prev.phase === "error";
     return [
       {

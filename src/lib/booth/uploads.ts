@@ -30,7 +30,7 @@ export interface UploadCounts {
 
 export type UploadEvent =
   | { type: "job"; job: UploadJob }
-  | { type: "share"; compositionId: number; shareUrl: string; qrSvg: string }
+  | { type: "share"; compositionId: number; shareUrl: string; qrSvg: string; sessionShareUrl?: string | null }
   | { type: "online"; online: boolean }
   | { type: "counts"; counts: UploadCounts };
 
