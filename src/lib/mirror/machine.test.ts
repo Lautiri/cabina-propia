@@ -382,6 +382,14 @@ describe("session events for the stats", () => {
     expect(events(a, b)).toEqual([{ type: "start", session: 1 }]);
   });
 
+  it("start when the script goes straight to the first capture", () => {
+    const bare = config({ script: { ...SCRIPT, intro: [], perShot: [{ kind: "capture", sound: "shutter" }] }, posePrompts: false });
+    const a = attract(bare);
+    const b = run(a, { type: "trigger" }).s;
+    expect(b.phase).toBe("capturing");
+    expect(events(a, b)).toEqual([{ type: "start", session: 1 }]);
+  });
+
   it("completed when thanks is reached, counting printed copies only if printing is on", () => {
     const r = toReveal();
     const thanks = run(r.s, timer(r.s)).s;

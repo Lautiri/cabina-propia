@@ -3,12 +3,12 @@ import type { SessionEvent } from "../booth/sessions";
 import type { MirrorState } from "./machine";
 
 /**
- * - attract -> script: a session starts.
+ * - attract -> any guest phase: a session starts (a script without intro or countdown goes straight to capturing).
  * - entering thanks: it completed (the photo exists; copies were queued if printing is on).
  * - any session phase -> attract (reset, camera error, error timeout): abandoned, or `error` when it ended from the error screen.
  */
 export function deriveMirrorSessionEvents(prev: MirrorState, next: MirrorState): SessionEvent[] {
-  if (prev.phase === "attract" && next.phase === "script") return [{ type: "start", session: next.session }];
+  if (prev.phase === "attract" && next.phase !== "attract") return [{ type: "start", session: next.session }];
   if (next.phase === "thanks" && prev.phase !== "thanks") {
     return [
       {
