@@ -46,6 +46,19 @@ export interface RunClipArgs {
   sessionId?: number | null;
 }
 
+/** Resolves once an already queued job (e.g. the session video) is encoded; rejects when it fails. */
+export async function waitMediaClip(jobId: number, onProgress: ProgressFn = () => undefined): Promise<ClipResult> {
+  await ensureSubscribed();
+  const waiting = tracker.track(jobId, onProgress);
+  // A push that raced ahead of the subscription is recovered by one direct read.
+  void getMediaJob(jobId).then((j) => tracker.settle(j), () => undefined);
+  const done = await waiting;
+  tracker.forget(jobId);
+  const result = resultFromJob(done);
+  if (!result) throw new Error(done.lastError ?? `clip ${done.state}`);
+  return result;
+}
+
 /**
  * Queues a clip and resolves once it is encoded. Progress (recording, then processing) is pushed by the
  * worker. Rejects with the worker's message when the job fails or is cancelled.
@@ -56,12 +69,5 @@ export async function runClip(args: RunClipArgs, onProgress: ProgressFn, onQueue
     args: { kind: args.kind, seconds: args.seconds ?? null, mirror: args.mirror ?? false, sessionId: args.sessionId ?? null, eventId: null },
   });
   onQueued?.(job.id);
-  const waiting = tracker.track(job.id, onProgress);
-  // A push that raced ahead of the subscription is recovered by one direct read.
-  void getMediaJob(job.id).then((j) => tracker.settle(j), () => undefined);
-  const done = await waiting;
-  tracker.forget(job.id);
-  const result = resultFromJob(done);
-  if (!result) throw new Error(done.lastError ?? `clip ${done.state}`);
-  return result;
+  return waitMediaClip(job.id, onProgress);
 }

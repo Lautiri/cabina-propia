@@ -6,6 +6,7 @@ import { getMediaShare } from "../lib/media/api";
 /**
  * Drives the Thanks-screen QR: asks once for the current status, then relies on the worker's pushes
  * (no polling). The 1 s tick only advances the local "waiting too long" timeout.
+ * Active on the final screens: the print show (`printing`) and thanks.
  * `key` is a composition id for strips, or an upload id for clips (`source = "upload"`).
  */
 export function useShareQr(phase: string, key: number | null, source: "composition" | "upload" = "composition"): QrState {
@@ -13,7 +14,7 @@ export function useShareQr(phase: string, key: number | null, source: "compositi
   const [qr, dispatch] = useReducer(reduceQr, initialQr);
 
   useEffect(() => {
-    if (phase !== "thanks" || compositionId === null) {
+    if ((phase !== "thanks" && phase !== "printing") || compositionId === null) {
       dispatch({ type: "reset" });
       return;
     }
@@ -24,7 +25,7 @@ export function useShareQr(phase: string, key: number | null, source: "compositi
       alive && dispatch({ type: "status", compositionId, now: Date.now(), status });
     const off = subscribeUploads((e) => {
       if (e.type === "share" && source === "composition") {
-        dispatch({ type: "share", compositionId: e.compositionId, shareUrl: e.shareUrl, qrSvg: e.qrSvg });
+        dispatch({ ...e });
       } else if (e.type === "job" && source === "upload" && e.job.id === compositionId) {
         // A clip has no composition: when its upload settles, ask for the link and QR once.
         if (e.job.state === "done" || e.job.state === "failed" || e.job.state === "cancelled") {
@@ -39,7 +40,7 @@ export function useShareQr(phase: string, key: number | null, source: "compositi
       off();
       clearInterval(timer);
     };
-  }, [phase, compositionId, source]);
+  }, [phase === "printing" || phase === "thanks", compositionId, source]);
 
   return qr;
 }
