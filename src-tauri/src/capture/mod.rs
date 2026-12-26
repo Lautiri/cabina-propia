@@ -1,6 +1,8 @@
 //! Native camera capture. Hardware access is isolated behind [`CameraSource`]
 //! so the orchestrator ([`service::CaptureService`]) is testable with [`fake::FakeCamera`].
 
+#[cfg(target_os = "macos")]
+pub mod avfoundation_camera;
 pub mod clip;
 pub mod fake;
 pub mod imaging;

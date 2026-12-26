@@ -19,14 +19,18 @@ use crate::capture::service::CameraFactory;
 use crate::db::Db;
 use crate::state::AppState;
 
-#[cfg(windows)]
+/// Set to run without hardware: two-color test frames instead of the real camera.
+const FAKE_CAMERA_ENV: &str = "CABINA_FAKE_CAMERA";
+
 fn camera_factory() -> CameraFactory {
-    state::hardware_camera_factory()
+    #[cfg(any(windows, target_os = "macos"))]
+    if std::env::var_os(FAKE_CAMERA_ENV).is_none() {
+        return state::hardware_camera_factory();
+    }
+    fake_camera_factory()
 }
 
-/// Non-Windows builds (CI, dev on other OSes) run against the fake camera.
-#[cfg(not(windows))]
-fn camera_factory() -> CameraFactory {
+fn fake_camera_factory() -> CameraFactory {
     use crate::capture::fake::{FakeCamera, FakeState};
     let st = FakeState::new(crate::capture::Resolution { width: 1920, height: 1080 });
     std::sync::Arc::new(move || Box::new(FakeCamera::new(st.clone())))

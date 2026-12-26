@@ -144,6 +144,12 @@ impl AppState {
     }
 }
 
+/// Factory for the real hardware backend (AVFoundation).
+#[cfg(target_os = "macos")]
+pub fn hardware_camera_factory() -> CameraFactory {
+    Arc::new(|| Box::new(crate::capture::avfoundation_camera::AvFoundationCamera::new()))
+}
+
 /// Factory for the real hardware backend (Windows Media Foundation).
 #[cfg(windows)]
 pub fn hardware_camera_factory() -> CameraFactory {
