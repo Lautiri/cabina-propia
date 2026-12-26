@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useMemo, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, type CSSProperties } from "react";
 import type { EffectiveSettings, LimitCode } from "../lib/booth/events";
 import { makeT, type TKey } from "../lib/booth/i18n";
+import { resolveTheme, themeVars } from "../lib/booth/theme";
+import QuickAccess, { useQuickSettings } from "../booth/QuickSettings";
+import SessionShow from "../booth/SessionShow";
+import { printWarningText } from "../booth/screens";
+import { useEventOverlay } from "../booth/useEventOverlay";
 import LivePreview from "../booth/LivePreview";
 import ClipPlayer from "../booth/ClipPlayer";
 import ProgressRing from "../booth/ProgressRing";
@@ -9,6 +14,7 @@ import type { MirrorScript } from "../lib/mirror/script";
 import { shouldForwardKey, startTriggers, triggerKey, type TriggerMessage } from "../lib/mirror/triggers";
 import { useMirror } from "./useMirror";
 import "../ui/tokens.css";
+import "../booth/guest.css";
 import "./mirror.css";
 
 interface Props {
@@ -21,17 +27,30 @@ interface Props {
   /** Message of an event limit that stops new sessions, if any. */
   blocked: string | null;
   onLimit: (code: LimitCode) => void;
+  /** Quick settings on the waiting screen: reload after a change, and where its two links go. */
+  onApplied?: () => void;
+  onEditDesign?: () => void;
+  onExit?: () => void;
 }
 
-/** Phases where the guest should see the live (mirrored) camera. */
-const SHOWS_PREVIEW = new Set(["attract", "script", "capturing", "recording", "cooldown"]);
+/** Phases where the guest should see the live (mirrored) camera. Waiting is pure black: just the mirror. */
+const SHOWS_PREVIEW = new Set(["script", "capturing", "recording", "cooldown"]);
+const nothing = () => undefined;
 
 /** The key of a text-bearing plan step; the dictionary guarantees it exists (the script was validated). */
 const asKey = (k: string | null) => (k ?? "mirrorGreeting") as TKey;
 
-export default function MirrorGuest({ flow, script, slots, deviceId, active, blocked, onLimit }: Props) {
+export default function MirrorGuest(props: Props) {
+  const { flow: saved, script, slots, deviceId, active, blocked, onLimit, onApplied = nothing, onEditDesign = nothing, onExit = nothing } = props;
+  const quick = useQuickSettings(saved, onApplied);
+  const flow = quick.view;
+  // The quick panel parks the mirror: no trigger may start a session behind it.
+  const busy = useRef(false);
+  busy.current = quick.stage !== "closed";
   const { state, send, revealUrl } = useMirror(flow, script, slots, deviceId, onLimit);
   const qr = useShareQr(state.phase, state.clip ? state.clip.uploadId : state.compositionId, state.clip ? "upload" : "composition");
+  const videoQr = useShareQr(state.phase, state.sessionClip?.uploadId ?? null, "upload");
+  const art = useEventOverlay(flow.eventId, flow.designRemoteId);
   const t = useMemo(() => makeT(flow.language), [flow.language]);
 
   useEffect(() => {
@@ -49,7 +68,7 @@ export default function MirrorGuest({ flow, script, slots, deviceId, active, blo
     let stop: (() => Promise<void>) | null = null;
     let cancelled = false;
     const onMessage = (m: TriggerMessage) => {
-      if (m.type === "trigger") send({ type: "trigger" });
+      if (m.type === "trigger" && !busy.current) send({ type: "trigger" });
     };
     startTriggers(onMessage).then(
       (s) => {
@@ -59,7 +78,7 @@ export default function MirrorGuest({ flow, script, slots, deviceId, active, blo
       () => undefined,
     );
     const onKey = (e: KeyboardEvent) => {
-      if (shouldForwardKey(e)) void triggerKey(e.key).catch(() => undefined);
+      if (!busy.current && shouldForwardKey(e)) void triggerKey(e.key).catch(() => undefined);
     };
     window.addEventListener("keydown", onKey);
     return () => {
@@ -73,17 +92,13 @@ export default function MirrorGuest({ flow, script, slots, deviceId, active, blo
 
   const step = state.config.plan[state.stepIndex];
   const accent = flow.branding.accentColor;
-  const warning =
-    state.printWarning === "paperOut"
-      ? t("warnPaperOut")
-      : state.printWarning === "limit"
-        ? t("warnPrintLimit")
-        : state.printWarning === "other"
-          ? t("warnPrintOther")
-          : null;
+  const warning = printWarningText(state.printWarning, t);
+  const style = { ...themeVars(resolveTheme(flow)), ...(accent ? { "--accent": accent } : {}) } as CSSProperties;
+  const title = flow.welcomeText.trim();
+  const showing = state.phase === "thanks" && state.config.showMs !== null;
 
   return (
-    <div className={`mirror phase-${state.phase}`} style={accent ? ({ "--accent": accent } as CSSProperties) : undefined}>
+    <div className={`mirror phase-${state.phase}`} style={style}>
       <div className="mirror-preview" style={{ visibility: SHOWS_PREVIEW.has(state.phase) ? "visible" : "hidden" }}>
         <LivePreview
           deviceId={deviceId}
@@ -102,13 +117,25 @@ export default function MirrorGuest({ flow, script, slots, deviceId, active, blo
             <span className="mirror-title">{blocked}</span>
           ) : state.cameraOk ? (
             <>
-              <span className="mirror-title mirror-pulse">{t("mirrorAttract")}</span>
-              <span className="mirror-hint">{flow.welcomeText.trim() || t("mirrorAttractHint")}</span>
+              {flow.branding.title && <span className="mirror-brand">{flow.branding.title}</span>}
+              <span className="mirror-title mirror-pulse">{title || t("mirrorAttract")}</span>
+              {!title && <span className="mirror-hint">{t("mirrorAttractHint")}</span>}
+              {art && <img className="mirror-art" src={art} alt="" draggable={false} />}
+              <button type="button" className="mirror-start" onClick={() => !busy.current && send({ type: "trigger" })}>
+                {flow.startText.trim() || t("startCta")}
+              </button>
             </>
           ) : (
             <span className="mirror-title">{t("mirrorUnavailable")}</span>
           )}
         </div>
+      )}
+      {state.phase === "attract" && <QuickAccess t={t} quick={quick} onEditDesign={onEditDesign} onExit={onExit} />}
+      {state.videoRecording && (state.phase === "script" || state.phase === "capturing") && (
+        <span className="g-chip g-rec-chip">
+          <span className="g-dot rec" aria-hidden="true" />
+          {t("recordingSession")}
+        </span>
       )}
 
       {state.phase === "script" && step && (
@@ -162,7 +189,23 @@ export default function MirrorGuest({ flow, script, slots, deviceId, active, blo
         </div>
       )}
 
-      {state.phase === "thanks" && (
+      {showing && (
+        <SessionShow
+          t={t}
+          since={state.phaseSince}
+          durationMs={state.config.showMs ?? 0}
+          slideMs={flow.photoSlideSeconds * 1000}
+          captureIds={state.captureIds}
+          video={state.sessionClip}
+          qr={qr}
+          videoQr={videoQr}
+          warning={warning}
+          notes={[flow.thanksText.trim(), flow.phoneText.trim()].filter(Boolean)}
+          onDone={() => send({ type: "done" })}
+        />
+      )}
+
+      {state.phase === "thanks" && !showing && (
         <div className="mirror-screen mirror-thanks">
           <span className="mirror-title">{t("thanksTitle")}</span>
           <span className="mirror-hint">{flow.thanksText.trim() || t(state.clip ? "thanksClipBody" : "thanksBody")}</span>

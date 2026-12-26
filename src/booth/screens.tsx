@@ -1,13 +1,12 @@
-import { useEffect, useState } from "react";
-import { captureThumbnailUrl } from "../lib/booth/api";
 import type { TFunction } from "../lib/booth/i18n";
-import type { BoothState } from "../lib/booth/machine";
+import type { BoothState, PrintWarning } from "../lib/booth/machine";
 import type { EffectiveSettings } from "../lib/booth/events";
 import type { QrState } from "../lib/booth/shareQr";
 import ClipPlayer from "./ClipPlayer";
 import { GuestButton, GuestChip, Sticker } from "./GuestParts";
 import ProgressRing from "./ProgressRing";
 import type { Send } from "./useBooth";
+import { useThumbs } from "./useThumbs";
 
 interface ScreenProps {
   state: BoothState;
@@ -16,55 +15,19 @@ interface ScreenProps {
   blocked?: string | null;
   /** Share QR of the Thanks screen; `off` when this guest has no upload. */
   qr?: QrState;
+  /** Design art of the active event, for the waiting screen. */
+  art?: string | null;
   t: TFunction;
   send: Send;
 }
 
-/** Lazily loads thumbnails for the given capture ids and frees them on change/unmount. */
-function useThumbs(ids: number[]): Record<number, string> {
-  const [urls, setUrls] = useState<Record<number, string>>({});
-  const key = ids.join(",");
-  useEffect(() => {
-    let alive = true;
-    const created: string[] = [];
-    void Promise.all(
-      ids.map(async (id) => {
-        try {
-          const url = await captureThumbnailUrl(id);
-          created.push(url);
-          return [id, url] as const;
-        } catch {
-          return null;
-        }
-      }),
-    ).then((pairs) => {
-      if (alive) setUrls(Object.fromEntries(pairs.filter((p) => p !== null)));
-    });
-    return () => {
-      alive = false;
-      created.forEach((u) => URL.revokeObjectURL(u));
-    };
-  }, [key]);
-  return urls;
+export function printWarningText(warning: PrintWarning | null, t: TFunction): string | null {
+  if (warning === null) return null;
+  return t(warning === "paperOut" ? "warnPaperOut" : warning === "limit" ? "warnPrintLimit" : "warnPrintOther");
 }
 
-/** Inline camera glyph for the idle call to action (no external assets). */
-function CameraIcon() {
-  return (
-    <svg className="g-cta-icon" viewBox="0 0 48 48" aria-hidden="true">
-      <path
-        d="M17 9l-3 5H8a4 4 0 0 0-4 4v18a4 4 0 0 0 4 4h32a4 4 0 0 0 4-4V18a4 4 0 0 0-4-4h-6l-3-5H17z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="3.5"
-        strokeLinejoin="round"
-      />
-      <circle cx="24" cy="26" r="7.5" fill="none" stroke="currentColor" strokeWidth="3.5" />
-    </svg>
-  );
-}
-
-export function IdleScreen({ state, settings, blocked, t, send }: ScreenProps) {
+/** Waiting screen: the camera (behind) in a frame of the theme color and a band with art, title and button. */
+export function IdleScreen({ state, settings, blocked, art, t, send }: ScreenProps) {
   const disabled = !state.cameraOk || Boolean(blocked);
   return (
     <button type="button" className="g-screen g-idle" disabled={disabled} onClick={() => send({ type: "start" })}>
@@ -74,29 +37,43 @@ export function IdleScreen({ state, settings, blocked, t, send }: ScreenProps) {
           {blocked ?? t("cameraUnavailable")}
         </span>
       ) : (
-        <>
-          <span className="g-cta">
-            <CameraIcon />
-            <span>{t("startCta")}</span>
-          </span>
-          <GuestChip className="g-hint-chip">{settings.welcomeText.trim() || t("idleHint")}</GuestChip>
-        </>
+        <span className="g-band">
+          {art && (
+            <span className="g-idle-art">
+              <img src={art} alt="" draggable={false} />
+            </span>
+          )}
+          <span className="g-idle-title">{settings.welcomeText.trim() || t("idleHint")}</span>
+          <span className="g-cta">{settings.startText.trim() || t("startCta")}</span>
+        </span>
       )}
     </button>
   );
 }
 
+/** Corner furniture of the shooting screens: nothing sits in the middle, where the faces are. */
+function ShootChips({ state, t }: Pick<ScreenProps, "state" | "t">) {
+  return (
+    <>
+      {state.videoRecording && (
+        <GuestChip tone="rec" className="g-rec-chip">
+          {t("recordingSession")}
+        </GuestChip>
+      )}
+      <span className="g-shot-chip">{t("shotOf", { n: state.shotIndex + 1, total: state.config.shots })}</span>
+    </>
+  );
+}
+
 export function CountdownScreen({ state, t }: ScreenProps) {
-  const { shotIndex, countdownLeft, config } = state;
+  const { shotIndex, countdownLeft } = state;
   return (
     <div className="g-screen g-shoot" aria-live="assertive">
-      <GuestChip tone="live" className="g-top-chip">
-        {t("shotOf", { n: shotIndex + 1, total: config.shots })}
-      </GuestChip>
       <span key={`${shotIndex}-${countdownLeft}`} className="g-count">
         {countdownLeft}
       </span>
-      <div className="g-bar">{countdownLeft <= 1 ? t("smile") : t("getReady")}</div>
+      <span className="g-cue">{countdownLeft <= 1 ? t("smile") : t("getReady")}</span>
+      <ShootChips state={state} t={t} />
     </div>
   );
 }
@@ -104,9 +81,7 @@ export function CountdownScreen({ state, t }: ScreenProps) {
 export function CapturingScreen({ state, settings, t }: ScreenProps) {
   return (
     <div className="g-screen g-shoot">
-      <GuestChip tone="live" className="g-top-chip">
-        {t("shotOf", { n: state.shotIndex + 1, total: state.config.shots })}
-      </GuestChip>
+      <ShootChips state={state} t={t} />
       {settings.flash && <div className="g-flash" />}
     </div>
   );
@@ -239,14 +214,7 @@ export function ProgressScreen({ state, t }: ScreenProps) {
 }
 
 export function ThanksScreen({ state, settings, t, qr }: ScreenProps) {
-  const warning =
-    state.printWarning === "paperOut"
-      ? t("warnPaperOut")
-      : state.printWarning === "limit"
-        ? t("warnPrintLimit")
-        : state.printWarning === "other"
-          ? t("warnPrintOther")
-          : null;
+  const warning = printWarningText(state.printWarning, t);
   return (
     <div className="g-screen g-panel g-thanks">
       <div className="g-thanks-copy">

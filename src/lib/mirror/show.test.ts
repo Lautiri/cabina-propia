@@ -30,7 +30,7 @@ const types = (fx: MirrorEffect[]) => fx.map((f) => f.type);
 describe("mirror print show", () => {
   it("stays on the show for the configured time, then cools down", () => {
     const [s, fx] = drive("thanks");
-    expect(fx.filter((f) => f.type === "setTimer").at(-1)).toMatchObject({ ms: 45_000 });
+    expect(fx.filter((f) => f.type === "setTimer").pop()).toMatchObject({ ms: 45_000 });
     expect(step(s, { type: "timer", id: s.timerId, now: 45_000 })[0].phase).toBe("cooldown");
   });
 
@@ -41,7 +41,7 @@ describe("mirror print show", () => {
 
   it("keeps the short farewell without printing", () => {
     const [, fx] = drive("thanks", buildMirrorConfig({ ...input, print: false, printShowSeconds: 45 }));
-    expect(fx.filter((f) => f.type === "setTimer").at(-1)).toMatchObject({ ms: 6000 });
+    expect(fx.filter((f) => f.type === "setTimer").pop()).toMatchObject({ ms: 6000 });
   });
 });
 

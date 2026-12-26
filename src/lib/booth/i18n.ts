@@ -1,6 +1,9 @@
+import { boothStrings } from "./i18n.booth";
+
 /** Minimal typed dictionary. Spanish (voseo) is the default; English mirrors every key. */
 
 const es = {
+  ...boothStrings.es,
   // Idle
   startCta: "Tocá para empezar",
   idleHint: "¡Sacate unas fotos y llevate el recuerdo!",
@@ -495,6 +498,7 @@ const es = {
 export type TKey = keyof typeof es;
 
 const en: Record<TKey, string> = {
+  ...boothStrings.en,
   startCta: "Touch to start",
   idleHint: "Take some photos and keep the memory!",
   cameraUnavailable: "The booth is unavailable right now",

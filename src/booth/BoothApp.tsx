@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadSettings } from "../lib/booth/api";
 import {
   getStartGate,
@@ -23,25 +23,12 @@ import MirrorGuest from "../mirror/MirrorGuest";
 import Launcher from "./Launcher";
 import TriggerDiagnostics from "./TriggerDiagnostics";
 import EventsScreen from "./EventsScreen";
-import LivePreview from "./LivePreview";
 import PinDialog from "./PinDialog";
 import SettingsScreen from "./SettingsScreen";
 import StatsScreen from "./StatsScreen";
 import ManualConsole from "./manual/ManualConsole";
 import UploadsScreen from "./UploadsScreen";
-import {
-  CapturingScreen,
-  ClipProcessingScreen,
-  ClipReviewScreen,
-  CountdownScreen,
-  ErrorScreen,
-  IdleScreen,
-  ProgressScreen,
-  RecordingScreen,
-  ReviewScreen,
-  SelectScreen,
-  ThanksScreen,
-} from "./screens";
+import GuestBooth from "./GuestBooth";
 import { useBooth } from "./useBooth";
 import { useShareQr } from "./useShareQr";
 import "@fontsource/anton/400.css";
@@ -60,9 +47,6 @@ type View = "booth" | "pin" | "manual" | "settings" | "events" | "stats" | "uplo
 
 /** What the app is showing: the launcher, or one of the two guest experiences. */
 type Shell = "launcher" | AppMode;
-
-/** Phases where the guest should see the live camera behind the UI. */
-const SHOWS_PREVIEW = new Set(["idle", "countdown", "capturing", "recording"]);
 
 export default function BoothApp() {
   /** Global settings: what the operator edits. */
@@ -285,38 +269,42 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
   if (shell === "mirror") {
     return (
       <div className="booth">
-        <MirrorGuest flow={flow} script={script} slots={slots} deviceId={deviceId} active={view === "booth"} blocked={blocked} onLimit={setGate} />
+        <MirrorGuest
+          flow={flow}
+          script={script}
+          slots={slots}
+          deviceId={deviceId}
+          active={view === "booth"}
+          blocked={blocked}
+          onLimit={setGate}
+          onApplied={onRefresh}
+          onEditDesign={() => setView("settings")}
+          onExit={() => setView("settings")}
+        />
         {pin}
       </div>
     );
   }
-  const props = { state, settings: flow, t, send, blocked, qr };
-  const showPreview = SHOWS_PREVIEW.has(state.phase);
-  const accent = flow.branding.accentColor;
+  // Edit design and "back to the panel" both open the operator screens until the shell wires its own targets.
+  const toPanel = () => {
+    send({ type: "reset" });
+    setView("settings");
+  };
   return (
-    <div className={`booth phase-${state.phase}`} style={accent ? ({ "--accent": accent, "--coral": accent } as CSSProperties) : undefined}>
-      <div className="preview-wrap" style={{ visibility: showPreview ? "visible" : "hidden" }}>
-        <LivePreview
-          deviceId={deviceId}
-          width={flow.cameraWidth}
-          height={flow.cameraHeight}
-          mirror={flow.mirrorPreview}
-          active={view === "booth"}
-          onStatus={onCameraStatus}
-        />
-      </div>
-      {state.phase === "idle" && <IdleScreen {...props} />}
-      {state.phase === "countdown" && <CountdownScreen {...props} />}
-      {state.phase === "capturing" && <CapturingScreen {...props} />}
-      {state.phase === "recording" && <RecordingScreen {...props} />}
-      {state.phase === "processing" && <ClipProcessingScreen {...props} />}
-      {state.phase === "clipReview" && <ClipReviewScreen {...props} />}
-      {state.phase === "reviewing" && <ReviewScreen {...props} />}
-      {state.phase === "selecting" && <SelectScreen {...props} />}
-      {(state.phase === "composing" || state.phase === "printing") && <ProgressScreen {...props} />}
-      {state.phase === "thanks" && <ThanksScreen {...props} />}
-      {state.phase === "error" && <ErrorScreen {...props} />}
+    <GuestBooth
+      state={state}
+      flow={flow}
+      send={send}
+      deviceId={deviceId}
+      active={view === "booth"}
+      blocked={blocked}
+      qr={qr}
+      onCameraStatus={onCameraStatus}
+      onApplied={onRefresh}
+      onEditDesign={toPanel}
+      onExit={toPanel}
+    >
       {pin}
-    </div>
+    </GuestBooth>
   );
 }

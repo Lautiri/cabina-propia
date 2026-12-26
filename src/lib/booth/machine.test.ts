@@ -21,6 +21,8 @@ const cfg: MachineConfig = {
   copies: 1,
   experience: "strip",
   videoSeconds: 10,
+  printShowMs: 45_000,
+  sessionVideo: false,
 };
 
 type Step = [BoothState, Effect[]];
