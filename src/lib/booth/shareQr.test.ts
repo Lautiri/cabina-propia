@@ -98,12 +98,12 @@ describe("session share link", () => {
   const share = { type: "share", compositionId: 1, shareUrl: "u", qrSvg: "<svg/>" } as const;
 
   it("flags a code that covers the whole session, from a push or a read", () => {
-    expect(reduceQr(entered, { ...share, sessionShareUrl: "u" })).toMatchObject({ status: "ready", coversSession: true });
-    const status = { state: "done", shareUrl: "u", qrSvg: "<svg/>", sessionShareUrl: "u" } as const;
+    expect(reduceQr(entered, { ...share, coversSession: true })).toMatchObject({ status: "ready", coversSession: true });
+    const status = { state: "done", shareUrl: "u", qrSvg: "<svg/>", coversSession: true } as const;
     expect(reduceQr(entered, { type: "status", compositionId: 1, now: 1, status })).toMatchObject({ coversSession: true });
   });
 
   it("is a photos-only code otherwise", () => {
-    expect(reduceQr(entered, share)).not.toHaveProperty("coversSession");
+    expect(reduceQr(entered, { ...share, coversSession: false })).not.toHaveProperty("coversSession");
   });
 });

@@ -36,7 +36,8 @@ export interface MediaJobDto {
   id: number;
   eventId: number | null;
   sessionId: number | null;
-  kind: ClipKind;
+  /** `session` is the video recorded between photos; it is started by its own command, never by `runClip`. */
+  kind: ClipKind | "session";
   state: MediaJobState;
   phase: ClipPhase | null;
   progress: number;
