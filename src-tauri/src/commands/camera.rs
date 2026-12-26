@@ -69,9 +69,11 @@ pub async fn capture_still(
     state: State<'_, AppState>,
     device_id: Option<String>,
     event_id: Option<i64>,
+    session_id: Option<i64>,
 ) -> Result<CaptureRecord, CommandError> {
     let event_id = state.events.resolve_event_id(event_id);
-    let record = blocking(state.capture.clone(), move |s| s.capture_still(device_id.as_deref(), event_id)).await?;
+    let record =
+        blocking(state.capture.clone(), move |s| s.capture_still_for_session(device_id.as_deref(), event_id, session_id)).await?;
     queue_raw_uploads(&state, std::slice::from_ref(&record));
     Ok(record)
 }

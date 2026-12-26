@@ -111,6 +111,21 @@ describe("session tracker", () => {
     await vi.waitFor(() => expect(deps.finish).toHaveBeenCalledWith(77, payload));
   });
 
+  it("resolves the persisted id of the session that asks, never the next guest's", async () => {
+    const resolvers: Array<(id: number) => void> = [];
+    const deps = { start: vi.fn(() => new Promise<number>((r) => resolvers.push(r))), finish: vi.fn().mockResolvedValue(undefined) };
+    const tracker = createSessionTracker(deps, vi.fn());
+    tracker.handle([{ type: "start", session: 1 }]);
+    const first = tracker.sessionId(1);
+    tracker.handle([{ type: "finish", session: 1, payload }]);
+    tracker.handle([{ type: "start", session: 2 }]);
+    resolvers[1]!(88);
+    resolvers[0]!(77);
+    await expect(first).resolves.toBe(77);
+    await expect(tracker.sessionId(2)).resolves.toBe(88);
+    await expect(tracker.sessionId(1)).resolves.toBeNull();
+  });
+
   it("reports a rejected start (limit) and never finishes that session", async () => {
     const deps = { start: vi.fn().mockRejectedValue("event_session_limit"), finish: vi.fn() };
     const onRejected = vi.fn();

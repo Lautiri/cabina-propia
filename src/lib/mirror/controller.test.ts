@@ -46,18 +46,26 @@ describe("mirror effect runner", () => {
   });
 
   it("reports capture, compose and print results with their session", async () => {
-    const { sent, runner } = setup();
+    const { sent, deps, runner } = setup();
     runner.run([
       { type: "capture", shot: 0, session: 4 },
       { type: "compose", captureIds: [1, 2], session: 4 },
       { type: "print", compositionId: 9, copies: 2, session: 4 },
     ]);
     await vi.advanceTimersByTimeAsync(0);
+    expect(deps.capture).toHaveBeenCalledWith(4);
     expect(sent).toEqual([
       { type: "captureDone", session: 4, captureId: 7, now: 42 },
       { type: "composeDone", session: 4, compositionId: 9, now: 42 },
       { type: "printResult", session: 4, ok: true, now: 42 },
     ]);
+  });
+
+  it("records a clip for the session that asked for it", () => {
+    const recordClip = vi.fn().mockReturnValue(new Promise(() => undefined));
+    const { runner } = setup({ recordClip });
+    runner.run([{ type: "recordClip", kind: "video", seconds: 8, session: 4 }]);
+    expect(recordClip).toHaveBeenCalledWith("video", 8, expect.any(Function), expect.any(Function), 4);
   });
 
   it("maps failures to failure events, including a printer that throws", async () => {

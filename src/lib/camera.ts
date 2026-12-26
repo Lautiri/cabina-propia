@@ -16,8 +16,9 @@ export interface CaptureRecord {
 
 export const listCameras = () => invoke<CameraDevice[]>("list_cameras");
 
-export const capturePhoto = (opts: { deviceId?: string; eventId?: number } = {}) =>
-  invoke<CaptureRecord>("capture_still", { deviceId: opts.deviceId, eventId: opts.eventId });
+/** `sessionId` binds a guest photo to the session that asked for it. */
+export const capturePhoto = (opts: { deviceId?: string; eventId?: number; sessionId?: number | null } = {}) =>
+  invoke<CaptureRecord>("capture_still", { deviceId: opts.deviceId, eventId: opts.eventId, sessionId: opts.sessionId ?? undefined });
 
 export const captureBurst = (opts: {
   count: number;

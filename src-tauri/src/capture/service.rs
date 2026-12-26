@@ -172,9 +172,20 @@ impl CaptureService {
     /// Full-resolution still. Reuses the preview camera when running, otherwise
     /// opens `device_id` (or the first device) just for this capture.
     pub fn capture_still(&self, device_id: Option<&str>, event_id: Option<i64>) -> CaptureResult<CaptureRecord> {
+        self.capture_still_for_session(device_id, event_id, None)
+    }
+
+    /// A still of the guest flow, bound to the session that asked for it. The binding is stored with the row,
+    /// so nothing uploaded later can be attributed to whoever is at the booth by then.
+    pub fn capture_still_for_session(
+        &self,
+        device_id: Option<&str>,
+        event_id: Option<i64>,
+        session_id: Option<i64>,
+    ) -> CaptureResult<CaptureRecord> {
         self.with_grabber(device_id, |grab| {
             let frame = grab()?;
-            self.save_frame(&frame, "still", event_id)
+            self.save_frame(&frame, "still", event_id, session_id)
         })
     }
 
@@ -199,7 +210,7 @@ impl CaptureService {
                     std::thread::sleep(wait);
                 }
                 let frame = grab()?;
-                records.push(self.save_frame(&frame, "burst", event_id)?);
+                records.push(self.save_frame(&frame, "burst", event_id, None)?);
             }
             Ok(records)
         })
@@ -298,7 +309,7 @@ impl CaptureService {
         })
     }
 
-    fn save_frame(&self, frame: &Frame, kind: &str, event_id: Option<i64>) -> CaptureResult<CaptureRecord> {
+    fn save_frame(&self, frame: &Frame, kind: &str, event_id: Option<i64>, session_id: Option<i64>) -> CaptureResult<CaptureRecord> {
         let jpeg = encode_jpeg(frame, STILL_QUALITY)?;
         std::fs::create_dir_all(&self.dir)?;
         let millis = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
@@ -310,8 +321,10 @@ impl CaptureService {
         std::fs::rename(&tmp, &path)?;
         let path_str = path.to_string_lossy().into_owned();
         let inserted = self.db.conn().execute(
-            "INSERT INTO captures (event_id, path, width, height, kind) VALUES (?1, ?2, ?3, ?4, ?5)",
-            (event_id, &path_str, frame.width, frame.height, kind),
+            // The subquery turns a session that no longer exists into NULL instead of failing the photo.
+            "INSERT INTO captures (event_id, path, width, height, kind, session_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, (SELECT id FROM sessions WHERE id = ?6))",
+            (event_id, &path_str, frame.width, frame.height, kind, session_id),
         );
         match inserted {
             Ok(_) => Ok(CaptureRecord {

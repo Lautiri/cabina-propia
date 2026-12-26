@@ -83,7 +83,10 @@ export function useMirror(
     const deps: MirrorDeps = {
       now: () => Date.now(),
       playSound: player.play,
-      capture: async () => (await capturePhoto({ deviceId: live.current.deviceId })).id,
+      capture: async (session) => {
+        const sessionId = await trackerRef.current?.sessionId(session);
+        return (await capturePhoto({ deviceId: live.current.deviceId, sessionId })).id;
+      },
       compose: async (captureIds) => {
         const record = await composeStrip({ layoutId: live.current.flow.layoutId, captureIds });
         if (lastUrl) URL.revokeObjectURL(lastUrl);
@@ -91,8 +94,10 @@ export function useMirror(
         setRevealUrl(lastUrl);
         return record.id;
       },
-      recordClip: (kind, seconds, onProgress, onQueued) =>
-        runClip({ kind, seconds, mirror: live.current.flow.mirrorPreview }, onProgress, onQueued),
+      recordClip: async (kind, seconds, onProgress, onQueued, session) => {
+        const sessionId = await trackerRef.current?.sessionId(session);
+        return runClip({ kind, seconds, sessionId, mirror: live.current.flow.mirrorPreview }, onProgress, onQueued);
+      },
       cancelClip: (jobId) => cancelMediaJob(jobId),
       sessionVideo: tauriSessionVideo(cancelMediaJob, {
         recording: (session, on) => send({ type: "videoRecording", session, on }),

@@ -112,7 +112,12 @@ fn insert_row(
     tx.execute(
         "INSERT INTO compositions (event_id, layout_id, capture_ids, options, path, preview_path, width, height,
                                    session_id, source, overlay_path, texts, parent_id, version, root_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                 -- A new strip with no explicit session belongs to the one all its photos share.
+                 COALESCE(?9, CASE WHEN ?13 IS NULL THEN (
+                     SELECT CASE WHEN COUNT(*) = COUNT(session_id) AND COUNT(DISTINCT session_id) = 1 THEN MIN(session_id) END
+                     FROM captures WHERE id IN (SELECT value FROM json_each(?3))) END),
+                 ?10, ?11, ?12, ?13, ?14, ?15)",
         rusqlite::params![
             req.event_id,
             layout_id,
@@ -311,6 +316,27 @@ mod tests {
         let expected = compose(&layout, photos, Some(&std::fs::read(&overlay).unwrap()), &request.texts, &request.options).unwrap();
         assert!(std::fs::read(&rec.path).unwrap() == expected.jpeg, "print bytes changed");
         assert!(rec.preview == expected.preview_jpeg, "preview bytes changed");
+    }
+
+    #[test]
+    fn a_new_strip_belongs_to_the_session_its_photos_share() {
+        let (dir, db, svc) = setup();
+        db.conn().execute_batch("INSERT INTO sessions (id, started_at) VALUES (1, 1), (2, 2);").unwrap();
+        let ids: Vec<i64> = (0..3).map(|i| add_capture(&db, dir.path(), &format!("{i}.jpg"), [200, 0, 0])).collect();
+        let assign = |id: i64, s: i64| db.conn().execute("UPDATE captures SET session_id = ?2 WHERE id = ?1", [id, s]).unwrap();
+        let session_of = |req: &ComposeRequest| -> Option<i64> {
+            let rec = svc.compose_strip(req).unwrap();
+            db.conn().query_row("SELECT session_id FROM compositions WHERE id = ?1", [rec.id], |r| r.get(0)).unwrap()
+        };
+        for id in &ids {
+            assign(*id, 1);
+        }
+        assert_eq!(session_of(&req(ids.clone())), Some(1));
+        assert_eq!(session_of(&ComposeRequest { session_id: Some(2), ..req(ids.clone()) }), Some(2), "an explicit one wins");
+        assign(ids[2], 2);
+        assert_eq!(session_of(&req(ids.clone())), None, "photos of two guests belong to neither");
+        db.conn().execute("UPDATE captures SET session_id = NULL", []).unwrap();
+        assert_eq!(session_of(&req(ids)), None);
     }
 
     #[test]

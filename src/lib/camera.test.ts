@@ -35,6 +35,12 @@ describe("camera api", () => {
     expect(invoke).toHaveBeenCalledWith("capture_still", { deviceId: "0", eventId: 3 });
   });
 
+  it("binds a guest photo to its session", async () => {
+    invoke.mockResolvedValueOnce({ id: 1, path: "a.jpg" });
+    await capturePhoto({ deviceId: "0", sessionId: 7 });
+    expect(invoke).toHaveBeenCalledWith("capture_still", { deviceId: "0", sessionId: 7 });
+  });
+
   it("captures a burst", async () => {
     await captureBurst({ count: 4, intervalMs: 800, deviceId: "0" });
     expect(invoke).toHaveBeenCalledWith("capture_burst", {
