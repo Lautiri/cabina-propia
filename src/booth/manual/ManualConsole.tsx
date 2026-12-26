@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type { TFunction } from "../../lib/booth/i18n";
 import type { EffectiveSettings } from "../../lib/booth/events";
+import { effectivePhotoCount } from "../../lib/booth/templateApi";
 import { listLayouts, type LayoutInfo } from "../../lib/compositor";
 import {
   bulkReprint,
@@ -154,9 +155,11 @@ export default function ManualConsole({ t, flow, deviceId, onClose }: Props) {
       }
       setShooting("busy");
       try {
+        // Asked at shoot time: the design may have changed since the console opened.
+        const shots = await effectivePhotoCount(flow.eventId, layoutId).catch(() => layout.photo_count);
         const r = await manualShoot({
           layoutId,
-          shots: layout.photo_count,
+          shots,
           intervalMs: flow.delayBetweenShotsMs,
           deviceId,
           printCopies: printAfter ? copies : 0,
@@ -168,7 +171,7 @@ export default function ManualConsole({ t, flow, deviceId, onClose }: Props) {
         setShooting(null);
       }
     });
-  }, [shooting, layout, countdown, layoutId, flow.delayBetweenShotsMs, flow.printer, deviceId, printAfter, copies, run, reload, t]);
+  }, [shooting, layout, countdown, layoutId, flow.delayBetweenShotsMs, flow.printer, flow.eventId, deviceId, printAfter, copies, run, reload, t]);
 
   const doReprint = useCallback(
     (ids: number[], override: boolean) =>
