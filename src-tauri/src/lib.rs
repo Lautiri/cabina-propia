@@ -104,6 +104,7 @@ pub fn run() {
             commands::design::get_cached_design,
             commands::design::assign_event_design,
             commands::design::prefetch_event_design,
+            commands::design::refresh_event_theme,
             commands::design::generate_design,
             commands::design::cancel_generation,
             commands::design::pre_event_check,

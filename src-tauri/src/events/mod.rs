@@ -6,6 +6,7 @@
 //! * [`stats`]: SQL-aggregated statistics, per event or global.
 //! * [`csv`]: Excel-friendly CSV writing.
 //! * [`theme`]: per-event guest screen colors with contrast validation.
+//! * [`theme_extract`]: those colors derived from the assigned design.
 
 pub mod csv;
 pub mod limits;
@@ -13,3 +14,4 @@ pub mod model;
 pub mod service;
 pub mod stats;
 pub mod theme;
+pub mod theme_extract;
