@@ -131,9 +131,11 @@ export function useMirror(
     };
   }, [send]);
 
+  // The reducer only takes a new config while waiting: offer it again whenever a session ends.
+  const waiting = state.phase === "attract";
   useEffect(() => {
-    send({ type: "configChanged", config });
-  }, [config, send]);
+    if (waiting) send({ type: "configChanged", config });
+  }, [config, waiting, send]);
 
   return { state, send, revealUrl };
 }

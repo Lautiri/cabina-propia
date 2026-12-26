@@ -91,9 +91,11 @@ export function useBooth(settings: BoothSettings, slots: number, deviceId: strin
     };
   }, [send]);
 
+  // The reducer only takes a new config while idle: offer it again whenever a session ends.
+  const idle = state.phase === "idle";
   useEffect(() => {
-    send({ type: "configChanged", config });
-  }, [config, send]);
+    if (idle) send({ type: "configChanged", config });
+  }, [config, idle, send]);
 
   return { state, send };
 }

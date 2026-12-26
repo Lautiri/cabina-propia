@@ -5,7 +5,9 @@ import { makeT } from "../../lib/booth/i18n";
 import { DEFAULT_SETTINGS } from "../../lib/booth/settings";
 import { makeEvent } from "./testEvent";
 
-const state = vi.hoisted(() => ({ autoStart: false, active: false, mode: "booth" }));
+const state = vi.hoisted(() => ({ autoStart: false, active: false, mode: "booth", slots: 0, layouts: [] as { id: string; photo_count: number }[] }));
+const count = vi.hoisted(() => vi.fn());
+vi.mock("../../lib/booth/templateApi", () => ({ effectivePhotoCount: count }));
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (cmd: string) => {
@@ -32,17 +34,27 @@ vi.mock("../../lib/booth/events", async (original) => ({
 vi.mock("../../lib/mirror/api", () => ({ loadScript: async () => ({ intro: [], perShot: [] }), loadLastMode: async () => state.mode, rememberMode: async () => undefined }));
 vi.mock("../../lib/booth/uploads", () => ({ getUploadCounts: async () => ({ pending: 0 }), subscribeUploads: () => () => undefined }));
 vi.mock("../../lib/camera", () => ({ listCameras: async () => [] }));
-vi.mock("../../lib/compositor", () => ({ listLayouts: async () => [] }));
+vi.mock("../../lib/compositor", () => ({ listLayouts: async () => state.layouts }));
 vi.mock("../../lib/fleet", () => ({ reportFleetState: () => undefined }));
 vi.mock("../manual/ManualConsole", () => ({ default: ({ onClose }: { onClose: () => void }) => <button onClick={onClose}>leave console</button> }));
 vi.mock("../TriggerDiagnostics", () => ({ default: ({ onClose }: { onClose: () => void }) => <button onClick={onClose}>leave diagnostics</button> }));
 vi.mock("../editor/DesignEditor", () => ({
-  DesignEditor: ({ event, onClose }: { event: { name: string }; onClose: () => void }) => <button onClick={onClose}>leave editor of {event.name}</button>,
+  DesignEditor: ({ event, onClose, onSaved }: { event: { name: string }; onClose: () => void; onSaved: () => void }) => (
+    <>
+      <button onClick={onClose}>leave editor of {event.name}</button>
+      <button onClick={onSaved}>store design</button>
+    </>
+  ),
 }));
 vi.mock("../../mirror/MirrorGuest", () => ({ default: () => <p>guest screen</p>, MirrorGuest: () => <p>guest screen</p> }));
 vi.mock("../LivePreview", () => ({ default: () => null }));
 vi.mock("../useShareQr", () => ({ useShareQr: () => ({ status: "none" }) }));
-vi.mock("../useBooth", () => ({ useBooth: () => ({ state: { phase: "idle" }, send: () => undefined }) }));
+vi.mock("../useBooth", () => ({
+  useBooth: (_settings: unknown, slots: number) => {
+    state.slots = slots;
+    return { state: { phase: "idle" }, send: () => undefined };
+  },
+}));
 vi.mock("../screens", () => {
   const Empty = () => null;
   return {
@@ -76,6 +88,9 @@ beforeEach(() => {
   state.autoStart = false;
   state.active = false;
   state.mode = "booth";
+  state.slots = 0;
+  state.layouts = [];
+  count.mockReset().mockResolvedValue(3);
 });
 afterEach(cleanup);
 
@@ -151,6 +166,44 @@ describe("BoothApp routing", () => {
     await click(t("opEditDesign"));
     await click("leave editor of Boda Ana");
     expect(await screen.findByRole("heading", { name: t("designSection") })).toBeTruthy();
+  });
+
+  it("offers the photos the event really prints", async () => {
+    state.active = true;
+    state.autoStart = true;
+    count.mockResolvedValue(5);
+    render(<BoothApp />);
+    await screen.findByText("guest screen");
+    expect(state.slots).toBe(5);
+    expect(count).toHaveBeenCalledWith(1, DEFAULT_SETTINGS.layoutId);
+  });
+
+  it.each([
+    ["the layout count", [{ id: DEFAULT_SETTINGS.layoutId, photo_count: 4 }], 4],
+    ["three without the layout", [], 3],
+  ])("falls back to %s when the count cannot be read", async (_name, layouts, expected) => {
+    state.autoStart = true;
+    state.layouts = layouts;
+    count.mockRejectedValue("db locked");
+    render(<BoothApp />);
+    await screen.findByText("guest screen");
+    expect(state.slots).toBe(expected);
+  });
+
+  it("re-reads the count after the design is stored", async () => {
+    await openPanel();
+    await click(t("opGroupConfigureBooth"));
+    await click(t("designSection"));
+    await click(t("opEditDesign"));
+    count.mockResolvedValue(2);
+    await click("store design");
+    await click("leave editor of Boda Ana");
+    // From a module the sidebar entry opens the event home, and from there it starts the booth.
+    const start = async () => fireEvent.click((await screen.findAllByRole("button", { name: t("opStartBooth") }))[0]);
+    await start();
+    await start();
+    await screen.findByText("guest screen");
+    await waitFor(() => expect(state.slots).toBe(2));
   });
 
   const openQuickSettings = async () => {
