@@ -22,7 +22,10 @@ export const resetEventTemplate = (eventId: number) => invoke<void>("reset_event
 
 /** PNG or JPEG, up to 20 MB and 40 megapixels. `name` is only a label. */
 export const importTemplateImage = (eventId: number, name: string, bytes: Uint8Array) =>
-  invoke<TemplateAsset>("import_template_image", { eventId, name, bytes });
+  // Raw body: JSON args would send a 20 MB image as an array of numbers. Headers are ASCII, so the name is encoded.
+  invoke<TemplateAsset>("import_template_image", bytes, {
+    headers: { "x-event-id": String(eventId), "x-file-name": encodeURIComponent(name) },
+  });
 
 /** Data URL of an imported image. */
 export const getTemplateAsset = (assetId: string) => invoke<string>("get_template_asset", { assetId });
