@@ -93,8 +93,17 @@ describe("print show", () => {
     const { rerender } = render(show({ qr: ready(), videoQr: ready() }));
     expect(screen.getByRole("img", { name: t("qrPhotos") })).toBeTruthy();
     expect(screen.getByRole("img", { name: t("qrVideo") })).toBeTruthy();
-    rerender(show({ qr: ready({ coversSession: true }), videoQr: ready() }));
+    rerender(show({ qr: ready({ coversSession: true }), videoQr: ready(), video: { jobId: 1, mediaId: 2, kind: "video", width: 4, height: 3, uploadId: 3 } }));
     expect(screen.getAllByRole("img")).toHaveLength(1);
+    expect(screen.getByText(t("shareScanBoth"))).toBeTruthy();
+  });
+
+  it("promises the video in a single code only when there is one", () => {
+    const covering = ready({ coversSession: true });
+    const { rerender } = render(show({ qr: covering }));
+    expect(screen.queryByText(t("shareScanBoth"))).toBeNull();
+    expect(screen.getByText(t("shareScan"))).toBeTruthy();
+    rerender(show({ qr: covering, video: { jobId: 1, mediaId: 2, kind: "video", width: 4, height: 3, uploadId: 3 } }));
     expect(screen.getByText(t("shareScanBoth"))).toBeTruthy();
   });
 

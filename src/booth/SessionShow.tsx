@@ -31,7 +31,7 @@ interface Props {
 const TICK_MS = 250;
 const SLIDE_MAX_EDGE = 1280;
 
-function ShareCode({ t, qr, label }: { t: TFunction; qr: QrState; label: string | null }) {
+function ShareCode({ t, qr, label, hasVideo = false }: { t: TFunction; qr: QrState; label: string | null; hasVideo?: boolean }) {
   if (qr.status === "off") return null;
   return (
     <div className="g-code">
@@ -41,7 +41,7 @@ function ShareCode({ t, qr, label }: { t: TFunction; qr: QrState; label: string 
       {qr.status === "pending" && <div className="g-spinner" aria-hidden="true" />}
       <p className="g-code-text">
         {label && <strong>{label}</strong>}
-        {qr.status === "ready" && !label && <span>{t(qr.coversSession ? "shareScanBoth" : "shareScan")}</span>}
+        {qr.status === "ready" && !label && <span>{t(qr.coversSession && hasVideo ? "shareScanBoth" : "shareScan")}</span>}
         {qr.status === "pending" && <span role="status">{t("shareUploading")}</span>}
         {qr.status === "offline" && <span>{t("shareOffline")}</span>}
       </p>
@@ -106,7 +106,7 @@ export default function SessionShow({ t, since, durationMs, slideMs, captureIds,
           </p>
         )}
         <div className={`g-codes${split ? " split" : ""}`}>
-          <ShareCode t={t} qr={qr} label={split ? t("qrPhotos") : null} />
+          <ShareCode t={t} qr={qr} label={split ? t("qrPhotos") : null} hasVideo={video !== null} />
           {split && <ShareCode t={t} qr={videoQr} label={t("qrVideo")} />}
         </div>
         {notes.map((n) => (
