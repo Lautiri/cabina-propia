@@ -1,5 +1,7 @@
 /** Minimal typed dictionary. Spanish (voseo) is the default; English mirrors every key. */
 
+import { shellStrings } from "./i18n.shell";
+
 const es = {
   // Idle
   startCta: "Tocá para empezar",
@@ -490,6 +492,7 @@ const es = {
   manualFailedBadge: "Falla",
   manualUploadDone: "Subida",
   manualUploadPending: "Subiendo",
+  ...shellStrings.es,
 } as const;
 
 export type TKey = keyof typeof es;
@@ -966,6 +969,7 @@ const en: Record<TKey, string> = {
   manualFailedBadge: "Failed",
   manualUploadDone: "Uploaded",
   manualUploadPending: "Uploading",
+  ...shellStrings.en,
 };
 
 export type Lang = "es" | "en";
