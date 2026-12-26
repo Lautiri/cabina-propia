@@ -1,14 +1,17 @@
-/* Design tokens (docs/design-system.md). --coral is the doc's --accent; booth.css still owns --accent for the kiosk screens. */
+/* Design tokens (docs/design-system.md). --coral is the doc's --red; booth.css still owns --accent for the kiosk screens. */
 :root {
-  --paper: #f5f2e9;
+  --paper: #f7f5ef;
   --card: #ffffff;
-  --field: #faf8f2;
-  --line: #e8e2d0;
-  --ink: #16201a;
-  --ink-2: #2a362e;
-  --muted: #5f5f58;
-  --coral: #e2543c;
-  --coral-ink: #b8361f; /* accent text on paper/card, >= 4.5:1 */
+  --field: #fbfaf6;
+  --line: #e1ded4;
+  --ink: #16241c;
+  --ink-2: #2a3a31;
+  --muted: #5b625e;
+  --red: #e23333; /* blocks and large text */
+  --accent-text: #b80d1a; /* controls and small text, >= 4.5:1 on paper/card */
+  --yellow: #ffb800;
+  --coral: var(--red); /* legacy names used by current screens */
+  --coral-ink: var(--accent-text);
   --ok: #4c8c5a;
   --stage: #111;
   --stage-grad: radial-gradient(circle at 50% 40%, #2a2a2a, #0a0a0a);
@@ -16,8 +19,8 @@
   --radius-stage: 22px;
   --radius-field: 12px;
   --radius-pill: 999px;
-  --shadow-card: 0 1px 2px rgba(23, 32, 26, 0.05);
-  --shadow-stage: 0 4px 14px rgba(23, 32, 26, 0.08);
-  --font-display: "Archivo Black", Inter, system-ui, sans-serif;
-  --font-text: Inter, "Segoe UI", system-ui, sans-serif;
+  --shadow-card: 0 1px 2px rgba(22, 36, 28, 0.05);
+  --shadow-stage: 0 4px 14px rgba(22, 36, 28, 0.08);
+  --font-display: "Anton", Impact, system-ui, sans-serif;
+  --font-text: "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif;
 }

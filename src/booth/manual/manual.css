@@ -8,7 +8,7 @@
 .man-cam { grid-area: cam; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
 .man-preview { position: relative; aspect-ratio: 16 / 9; background: var(--stage-grad); border-radius: var(--radius-stage); box-shadow: var(--shadow-stage); overflow: hidden; flex: none; }
 .man-preview .preview-wrap, .man-preview canvas { width: 100%; height: 100%; }
-.man-count { position: absolute; inset: 0; display: grid; place-items: center; font: 400 8rem var(--font-display); color: var(--paper); text-shadow: 0 0 24px #000; }
+.man-count { position: absolute; inset: 0; display: grid; place-items: center; font: 400 8rem/1.2 var(--font-display); color: var(--paper); text-shadow: 0 0 24px #000; text-transform: uppercase; }
 .man .man-shoot { min-height: 64px; font-size: 18px; }
 .man-fields { display: grid; gap: 10px; }
 .man-fields label, .man-filters label, .man-slider, .man-row label { display: flex; flex-direction: column; gap: 4px; font: 600 13px var(--font-text); }
@@ -31,7 +31,7 @@
 .man-badges .man-bad { background: #a8281a; color: #fff; }
 .man-sentinel { min-height: 24px; text-align: center; color: var(--muted); }
 .man-side { grid-area: side; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
-.man-side h2, .man-audit h2, .man-dialog-box h2 { margin: 0; font: 400 22px/1.2 var(--font-display); letter-spacing: -0.5px; }
+.man-side h2, .man-audit h2, .man-dialog-box h2 { margin: 0; font: 400 22px/1.2 var(--font-display); letter-spacing: 0.3px; text-transform: uppercase; }
 .man-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .man-actions .ui-pill { padding: 10px 12px; }
 .man-audit { display: flex; flex-direction: column; gap: 8px; }

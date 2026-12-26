@@ -67,11 +67,12 @@
   background: var(--coral);
   color: #fff;
   font-family: var(--font-display);
-  letter-spacing: -0.5px;
+  letter-spacing: 0.3px;
   font-size: clamp(44px, 8vmin, 120px);
-  line-height: 1.05;
+  line-height: 1.2;
   box-shadow: 0 1.4vmin 5vmin rgba(0, 0, 0, 0.5);
   animation: g-breathe 2.4s ease-in-out infinite;
+  text-transform: uppercase;
 }
 /* Halo: a larger copy of the pill that fades out, animating only transform and opacity. */
 .g-cta::after {
@@ -101,10 +102,11 @@
   background: var(--card);
   color: var(--ink);
   font-family: var(--font-display);
-  letter-spacing: -0.5px;
+  letter-spacing: 0.3px;
   font-size: clamp(36px, 5.6vmin, 80px);
-  line-height: 1.15;
+  line-height: 1.2;
   border-bottom: 1.2vmin solid var(--coral);
+  text-transform: uppercase;
 }
 
 .g-top-chip {
@@ -115,12 +117,13 @@
 }
 .g-count {
   font-family: var(--font-display);
-  letter-spacing: -0.5px;
+  letter-spacing: 0.3px;
   font-size: clamp(240px, 46vmin, 680px);
-  line-height: 1;
+  line-height: 1.2;
   color: var(--paper);
   text-shadow: 0 0 5vmin rgba(0, 0, 0, 0.55);
   animation: g-pop 1s ease-out both;
+  text-transform: uppercase;
 }
 .g-bar {
   position: absolute;
@@ -175,10 +178,11 @@
   background: var(--coral);
   color: #fff;
   font-family: var(--font-display);
-  letter-spacing: -0.5px;
-  line-height: 1.1;
+  letter-spacing: 0.3px;
+  line-height: 1.2;
   transform: rotate(-9deg);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+  text-transform: uppercase;
 }
 
 /* ---- Progress ring ---- */
@@ -211,8 +215,10 @@
   display: grid;
   place-items: center;
   font-family: var(--font-display);
-  letter-spacing: -0.5px;
+  letter-spacing: 0.3px;
   font-size: min(16vmin, 200px);
+  line-height: 1.2;
+  text-transform: uppercase;
 }
 .g-ring-on-stage .g-ring {
   color: var(--paper);
@@ -228,11 +234,12 @@
   margin: 0;
   font-family: var(--font-display);
   font-weight: 400;
-  letter-spacing: -0.5px;
+  letter-spacing: 0.3px;
   font-size: var(--g-title);
-  line-height: 1.08;
+  line-height: 1.2;
   color: var(--ink);
   max-width: 94%;
+  text-transform: uppercase;
 }
 .g-lead {
   margin: 0;
@@ -341,9 +348,10 @@
 }
 .g-btn-label {
   font-family: var(--font-display);
-  letter-spacing: -0.5px;
+  letter-spacing: 0.3px;
   font-size: max(32px, 4.2vmin);
-  line-height: 1.1;
+  line-height: 1.2;
+  text-transform: uppercase;
 }
 .g-btn-note {
   font-size: max(28px, 2.8vmin);

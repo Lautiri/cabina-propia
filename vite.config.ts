@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 // @ts-expect-error type error without @types/node package
@@ -12,6 +13,8 @@ export default defineConfig(() => ({
   //
   // 1. prevent Vite from obscuring rust errors
   clearScreen: false,
+  // Stylesheets imported as `?raw` keep their text in tests (design-token assertions).
+  test: { css: { include: [/\.css\?raw$/] } },
   // 2. tauri expects a fixed port, fail if that port is not available
   server: {
     port: 1420,

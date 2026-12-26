@@ -11,7 +11,7 @@
   background: #000;
   overflow: hidden;
   color: var(--m-paper);
-  font-family: var(--font-text, Inter, "Segoe UI", system-ui, sans-serif);
+  font-family: var(--font-text, "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif);
   cursor: none;
 }
 
@@ -42,13 +42,14 @@
 
 /* Display type for headlines. */
 .mirror-title {
-  font-family: var(--font-display, "Archivo Black", Inter, system-ui, sans-serif);
+  font-family: var(--font-display, "Anton", system-ui, sans-serif);
   font-weight: 400;
   font-size: clamp(56px, 9vw, 150px);
-  line-height: 1.05;
-  letter-spacing: -0.5px;
+  line-height: 1.2;
+  letter-spacing: 0.3px;
   color: var(--m-paper);
   max-width: 94%;
+  text-transform: uppercase;
 }
 .mirror-pose {
   color: var(--m-coral);
@@ -78,14 +79,15 @@
 
 /* Countdown: the giant numeral is the hero. */
 .mirror-count {
-  font-family: var(--font-display, "Archivo Black", Inter, system-ui, sans-serif);
+  font-family: var(--font-display, "Anton", system-ui, sans-serif);
   font-size: min(52vw, 36vh);
   font-weight: 400;
-  line-height: 1;
+  line-height: 1.2;
   color: var(--m-paper);
   text-shadow: 0 0 4vh color-mix(in srgb, var(--m-coral) 80%, transparent), 0 0 1vh rgba(0, 0, 0, 0.9);
   animation: mirror-count 1s ease-out both;
   will-change: transform, opacity;
+  text-transform: uppercase;
 }
 
 /* ---- Idle: invitation with a slow light sweep and a pulse ---- */

@@ -1,29 +1,37 @@
-# Design system (source: user's Claude Design canvas "Sesión en vivo — Panel de cabina")
+# Design system (Veko)
 
-Reference look the whole app must follow. Warm paper background, deep green ink, coral accent, pill buttons, white rounded cards, small uppercase eyebrow labels, heavy display type for titles and numbers.
+Reference look the whole app must follow: warm paper background, deep green ink, red blocks, yellow highlights, pill buttons, white rounded cards, small uppercase eyebrow labels and uppercase condensed titles.
 
 ## Tokens
 | Token | Value |
 |---|---|
-| `--paper` (app background) | `#F5F2E9` |
+| `--paper` (app background) | `#F7F5EF` |
 | `--card` | `#FFFFFF` |
-| `--field` (input bg) | `#FAF8F2` |
-| `--line` (borders) | `#E8E2D0` |
-| `--ink` (text, solid buttons) | `#16201A` |
-| `--ink-2` (pressed ink) | `#2A362E` |
-| `--muted` (secondary text) | `#6B6B63` (must stay >= 4.5:1 on paper/card; darken if not) |
-| `--accent` | `#E2543C` |
+| `--field` (input bg) | `#FBFAF6` |
+| `--line` (borders) | `#E1DED4` |
+| `--ink` (text, solid buttons) | `#16241C` |
+| `--ink-2` (pressed ink) | `#2A3A31` |
+| `--muted` (secondary text) | `#5B625E` |
+| `--red` (blocks and large text only) | `#E23333` |
+| `--accent-text` (controls and small text) | `#B80D1A` |
+| `--yellow` (highlights) | `#FFB800` |
+| `--coral`, `--coral-ink` | legacy aliases of `--red`, `--accent-text` |
 | `--ok` | `#4C8C5A` |
 | `--stage` (camera/monitor) | `#111`, radial `#2a2a2a -> #0a0a0a` |
 | radius card | 18px; stage 22px; field 12px; pill 999px |
-| shadow card | `0 1px 2px rgba(23,32,26,.05)`; stage `0 4px 14px rgba(23,32,26,.08)` |
+| shadow card | `0 1px 2px rgba(22,36,28,.05)`; stage `0 4px 14px rgba(22,36,28,.08)` |
 
-Fonts (bundle locally, offline, via `@fontsource/archivo-black` and `@fontsource/inter` weights 400/500/600/700/800): display = Archivo Black (letter-spacing -0.5px), text = Inter.
+Fonts (bundled, offline, via `@fontsource/anton` and `@fontsource/plus-jakarta-sans` weights 400/500/600/700/800): display = Anton, uppercase, weight 400, letter-spacing 0.3px; text = Plus Jakarta Sans.
+
+Anton is tall: every display rule uses `line-height` >= 1.2 so accented capitals (Á, É, Ñ) are never clipped (enforced by `src/ui/tokens.test.ts`).
+
+## Event theme
+Guest screens take per-event colors from `EventTheme` (`src/lib/booth/theme.ts`), exposed as the CSS variables `--th-bg`, `--th-ink`, `--th-accent`, `--th-accent-ink`, `--th-secondary`, `--th-mirror`, `--th-mirror-ink`. Every ink on its background has contrast >= 4.5:1, except `mirrorInk` on `mirror` (>= 3:1, large bold button text only). The default is the Veko theme.
 
 ## Components (from the canvas)
-- `.eyebrow`: Inter 700, 11px, letter-spacing 1.6px, uppercase, accent color.
+- `.eyebrow`: Plus Jakarta Sans 700, 11px, letter-spacing 1.6px, uppercase, accent color.
 - `.card`: white, 1px `--line` border, radius 18, padding 16/18, column gap 10, soft shadow.
-- `.pill`: Inter 700 13px, radius 999, padding 10/18, border 1.5px ink, white bg, ink text. Variants `.solid` (ink bg, paper text), `.accent` (accent bg, white text).
+- `.pill`: Plus Jakarta Sans 700 13px, radius 999, padding 10/18, border 1.5px ink, white bg, ink text. Variants `.solid` (ink bg, paper text), `.accent` (accent bg, white text).
 - `.stepcircle`: 42px round ink button with +/- (for numeric steppers); numeric value shown in display font ~40px with unit "seg".
 - `.field`: full width, bg `--field`, 1.5px `--line` border, radius 12, 14px text, focus outline 2px accent offset 1.
 - Top bar: round back button 46px (white, 1.5px ink border), eyebrow + display title + date pill + meta text; right side action pills.
