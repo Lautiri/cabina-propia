@@ -28,6 +28,7 @@ const event: EventRecord = {
   driveFolderId: null,
   driveFolderUrl: null,
   theme: null,
+  hasData: false,
   createdAt: "",
   updatedAt: "",
 };

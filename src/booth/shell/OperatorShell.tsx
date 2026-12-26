@@ -2,12 +2,11 @@
 import { useCallback, useEffect, useState } from "react";
 import type { TFunction } from "../../lib/booth/i18n";
 import { assignEventDesign } from "../../lib/booth/design";
-import { activateEvent, closeEvent, createEvent, listEvents, type EffectiveSettings, type EventInput, type EventRecord } from "../../lib/booth/events";
+import { createEvent, listEvents, switchActiveEvent, type EffectiveSettings, type EventInput, type EventRecord } from "../../lib/booth/events";
 import type { BoothSettings } from "../../lib/booth/settings";
 import { defaultMode } from "../../lib/mirror/launcher";
 import type { AppMode } from "../../lib/mirror/settings";
 import Launcher from "../Launcher";
-import ConfirmDialog from "./ConfirmDialog";
 import CreateEvent from "./CreateEvent";
 import EventPicker from "./EventPicker";
 import { choiceFor } from "./eventFlow";
@@ -46,7 +45,6 @@ export default function OperatorShell(props: OperatorShellProps) {
   const [events, setEvents] = useState<EventRecord[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [conflict, setConflict] = useState<{ target: EventRecord; active: EventRecord } | null>(null);
 
   const reload = useCallback(async () => {
     const list = (await listEvents()) ?? [];
@@ -63,14 +61,12 @@ export default function OperatorShell(props: OperatorShellProps) {
 
   const openPanel = useCallback((eventId: number) => setRoute({ screen: "panel", eventId, module: "home" }), [setRoute]);
 
-  async function activate(target: EventRecord, finish: EventRecord | null) {
-    setConflict(null);
+  async function switchTo(target: EventRecord) {
     setError(null);
     setBusy(target.name);
     try {
-      if (finish) await closeEvent(finish.id);
       // Downloads the design and prepares the Drive folder, so it can take a while.
-      await activateEvent(target.id);
+      await switchActiveEvent(target.id);
       await reload();
       onRefresh();
       openPanel(target.id);
@@ -83,13 +79,10 @@ export default function OperatorShell(props: OperatorShellProps) {
     }
   }
 
-  function choose(event: EventRecord, list: EventRecord[]) {
-    const choice = choiceFor(event, list);
+  function choose(event: EventRecord) {
     setError(null);
-    if (choice.kind === "open") openPanel(event.id);
-    else if (choice.kind === "readonly") openPanel(event.id);
-    else if (choice.kind === "activate") void activate(event, null);
-    else setConflict({ target: event, active: choice.active });
+    if (choiceFor(event).kind === "switch") void switchTo(event);
+    else openPanel(event.id);
   }
 
   async function create(input: EventInput, designId: string | null) {
@@ -105,10 +98,10 @@ export default function OperatorShell(props: OperatorShellProps) {
       return;
     }
     if (designId) await assignEventDesign(created.id, designId).catch((e) => (designError = errorText(e)));
-    const list = await reload().catch(() => [created]);
+    await reload().catch(() => undefined);
     setBusy(null);
     setRoute({ screen: "events" });
-    choose(created, list);
+    choose(created);
     if (designError) setError(t("opDesignNotSaved", { error: designError }));
   }
 
@@ -132,7 +125,7 @@ export default function OperatorShell(props: OperatorShellProps) {
         mode={mode}
         events={events}
         busy={busy !== null}
-        onPick={(e) => choose(e, events ?? [])}
+        onPick={choose}
         onCreate={() => {
           setError(null);
           setRoute({ screen: "create" });
@@ -171,24 +164,6 @@ export default function OperatorShell(props: OperatorShellProps) {
             </p>
           )}
         </div>
-      )}
-      {conflict && (
-        <ConfirmDialog
-          title={t("opConflictTitle")}
-          body={t("opConflictBody", { name: conflict.target.name, active: conflict.active.name })}
-          cancelLabel={t("opCancel")}
-          onCancel={() => setConflict(null)}
-          actions={[
-            {
-              label: t("opConflictKeep", { active: conflict.active.name }),
-              onClick: () => {
-                setConflict(null);
-                openPanel(conflict.active.id);
-              },
-            },
-            { label: t("opConflictFinish"), danger: true, onClick: () => void activate(conflict.target, conflict.active) },
-          ]}
-        />
       )}
     </div>
   );

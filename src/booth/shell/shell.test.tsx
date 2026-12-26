@@ -14,11 +14,21 @@ let failActivate: string | null = null;
 const handlers: Record<string, (args: any) => unknown> = {
   list_events: () => events,
   list_layouts: () => [{ id: "10X15-1", name: "Tira", photo_count: 3 }],
-  activate_event: ({ id }) => {
+  switch_active_event: ({ id }) => {
     if (failActivate) throw new Error(failActivate);
-    events = events.map((e) => (e.id === id ? { ...e, status: "active" } : e));
+    events = events.map((e) => (e.id === id ? { ...e, status: "active" } : e.status === "active" ? { ...e, status: "draft" } : e));
     return events.find((e) => e.id === id);
   },
+  update_event: ({ id, input }) => {
+    events = events.map((e) => (e.id === id ? { ...e, ...input } : e));
+    return events.find((e) => e.id === id);
+  },
+  assign_event_design: ({ eventId, remoteId }) => {
+    events = events.map((e) => (e.id === eventId ? { ...e, designRemoteId: remoteId } : e));
+    return events.find((e) => e.id === eventId);
+  },
+  operator_pin_is_default: () => true,
+  get_api_config: () => ({ baseUrl: "", keyLabel: "", hasKey: false }),
   close_event: ({ id }) => {
     events = events.map((e) => (e.id === id ? { ...e, status: "closed" } : e));
     return events.find((e) => e.id === id);
@@ -30,7 +40,7 @@ const handlers: Record<string, (args: any) => unknown> = {
   },
   update_event_overrides: ({ eventId }) => events.find((e) => e.id === eventId),
   save_booth_settings: ({ settings }) => settings,
-  list_remote_designs: () => ({ items: [], offline: false }),
+  list_remote_designs: () => ({ items: [{ id: "d9", name: "Fiesta azul", theme: "Azul", date: "", category: null, cached: true, stale: false, version: 1 }], offline: false }),
   get_event_stats: () => ({ sessionsTotal: 48, shotsTotal: 144, printsTotal: 61, uploadsDone: 44 }),
   pre_event_check: () => ({ ready: true, items: [{ id: "printer", level: "warn", reason: "low_ink", detail: null }] }),
 };
@@ -44,6 +54,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import OperatorShell, { type ShellRoute } from "./OperatorShell";
+import type { ModuleId } from "./nav";
 
 const t = makeT("es");
 const called = (cmd: string) => calls.filter(([c]) => c === cmd).map(([, a]) => a);
@@ -90,13 +101,13 @@ afterEach(() => {
 });
 
 describe("mode and event", () => {
-  it("goes from the mode to the event list and activates the picked event", async () => {
+  it("goes from the mode to the event list and opens the picked event", async () => {
     render(<Harness start={{ screen: "mode" }} />);
     fireEvent.click(button(/Espejo/));
     expect(onMode).toHaveBeenCalledWith("mirror");
     fireEvent.click(await screen.findByRole("button", { name: /Boda Ana/ }));
     await screen.findByRole("heading", { name: "Boda Ana" });
-    expect(called("activate_event")).toEqual([{ id: 1 }]);
+    expect(called("switch_active_event")).toEqual([{ id: 1 }]);
   });
 
   it("filters the list by name", async () => {
@@ -107,16 +118,21 @@ describe("mode and event", () => {
     expect(button(/Cumple Leo/)).toBeTruthy();
   });
 
-  it("asks before finishing the open event to open another one", async () => {
-    events = [{ ...events[0], status: "active" }, events[1]];
+  it("switches to another event without asking and without finishing the open one", async () => {
+    events = [{ ...events[0], status: "active", hasData: true }, events[1]];
     render(<Harness start={{ screen: "events" }} />);
     fireEvent.click(await screen.findByRole("button", { name: /Cumple Leo/ }));
-    const dialog = screen.getByRole("alertdialog");
-    expect(called("close_event")).toEqual([]);
-    fireEvent.click(within(dialog).getByRole("button", { name: t("opConflictFinish") }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     await screen.findByRole("heading", { name: "Cumple Leo" });
-    expect(called("close_event")[0]).toMatchObject({ id: 1 });
-    expect(called("activate_event")).toEqual([{ id: 2 }]);
+    expect(called("close_event")).toEqual([]);
+    expect(called("switch_active_event")).toEqual([{ id: 2 }]);
+  });
+
+  it("marks an event with data that is not active as paused, not as new", async () => {
+    events = [{ ...events[0], hasData: true }, events[1]];
+    render(<Harness start={{ screen: "events" }} />);
+    expect((await screen.findByRole("button", { name: /Boda Ana/ })).textContent).toContain(t("opBadgePaused"));
+    expect(button(/Cumple Leo/).textContent).not.toContain(t("opBadgePaused"));
   });
 
   it("opens a finished event read-only, without start or activation", async () => {
@@ -126,7 +142,7 @@ describe("mode and event", () => {
     await screen.findByText(t("opFinishedTitle"));
     expect(screen.queryByRole("button", { name: t("opStartBooth") })).toBeNull();
     expect(screen.queryByRole("button", { name: t("opGroupConfigureBooth") })).toBeNull();
-    expect(called("activate_event")).toEqual([]);
+    expect(called("switch_active_event")).toEqual([]);
   });
 
   it("shows an activation error and stays on the list", async () => {
@@ -147,12 +163,12 @@ describe("mode and event", () => {
     fireEvent.click(button(t("opCreateSubmit")));
     await screen.findByRole("heading", { name: "15 de Martina" });
     expect(called("create_event")[0]).toMatchObject({ input: { name: "15 de Martina" } });
-    expect(called("activate_event")).toEqual([{ id: 99 }]);
+    expect(called("switch_active_event")).toEqual([{ id: 99 }]);
   });
 });
 
 describe("panel", () => {
-  const panel = (module: "home" | "session" = "home") => {
+  const panel = (module: ModuleId = "home") => {
     events = [{ ...events[0], status: "active" }];
     render(<Harness start={{ screen: "panel", eventId: 1, module }} />);
   };
@@ -202,5 +218,50 @@ describe("panel", () => {
     const dialog = screen.getByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: t("opDiscard") }));
     expect(await screen.findByRole("searchbox")).toBeTruthy();
+  });
+
+  it("saves the event's own data", async () => {
+    panel("events");
+    fireEvent.change(await screen.findByLabelText(t("eventName")), { target: { value: "Boda de Ana" } });
+    fireEvent.click(button(t("opSave")));
+    await waitFor(() => expect(called("update_event")[0]).toMatchObject({ id: 1, input: { name: "Boda de Ana" } }));
+  });
+
+  it("closes the event only after confirming", async () => {
+    panel("events");
+    fireEvent.click(await screen.findByRole("button", { name: t("closeEvent") }));
+    expect(called("close_event")).toEqual([]);
+    fireEvent.click(button(t("confirmClose")));
+    expect(await screen.findByRole("searchbox")).toBeTruthy();
+    expect(called("close_event")[0]).toMatchObject({ id: 1 });
+  });
+
+  it("does not offer deleting an event that has data", async () => {
+    events = [{ ...events[0], status: "active" }, { ...events[1], hasData: true }, makeEvent({ id: 3, name: "Nuevo" })];
+    render(<Harness start={{ screen: "panel", eventId: 1, module: "events" }} />);
+    expect(await screen.findByRole("button", { name: `${t("deleteEvent")}: Nuevo` })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: `${t("deleteEvent")}: Cumple Leo` })).toBeNull();
+  });
+
+  it("saves the limits on the event", async () => {
+    panel("limits");
+    fireEvent.change(await screen.findByLabelText(t("maxPrints")), { target: { value: "150" } });
+    fireEvent.click(button(t("opSave")));
+    await waitFor(() => expect(called("update_event")[0]).toMatchObject({ id: 1, input: { maxPrints: 150 } }));
+  });
+
+  it("assigns a design to the event", async () => {
+    panel("design");
+    fireEvent.click(await screen.findByRole("button", { name: /Fiesta azul/ }));
+    await waitFor(() => expect(called("assign_event_design")).toEqual([{ eventId: 1, remoteId: "d9" }]));
+  });
+
+  it("changes the PIN", async () => {
+    panel("security");
+    fireEvent.change(await screen.findByLabelText(t("currentPin")), { target: { value: "1234" } });
+    fireEvent.change(screen.getByLabelText(t("newPin")), { target: { value: "5678" } });
+    fireEvent.click(button(t("changePin")));
+    expect(await screen.findByText(t("pinChanged"))).toBeTruthy();
+    expect(called("change_operator_pin")).toEqual([{ current: "1234", new: "5678" }]);
   });
 });

@@ -2,27 +2,23 @@
 import { emptyForm, eventToForm, formToInput, type EventInput, type EventRecord, type EventType } from "../../lib/booth/events";
 import type { Language } from "../../lib/booth/settings";
 
-export type EventChoice =
-  | { kind: "open" }
-  | { kind: "readonly" }
-  | { kind: "activate" }
-  | { kind: "conflict"; active: EventRecord };
+export type EventChoice = { kind: "open" } | { kind: "readonly" } | { kind: "switch" };
 
 export const activeEvent = (events: EventRecord[]): EventRecord | null => events.find((e) => e.status === "active") ?? null;
 
-/** What picking an event means: only one can be active and a closed one can never be reopened. */
-export function choiceFor(event: EventRecord, events: EventRecord[]): EventChoice {
+/** What picking an event means. Switching pauses the open one; only a closed event is out of reach. */
+export function choiceFor(event: EventRecord): EventChoice {
   if (event.status === "active") return { kind: "open" };
   if (event.status === "closed") return { kind: "readonly" };
-  const active = activeEvent(events);
-  return active ? { kind: "conflict", active } : { kind: "activate" };
+  return { kind: "switch" };
 }
 
-export type EventBadge = "finished" | "open" | "missingDesign" | "ready";
+export type EventBadge = "finished" | "open" | "paused" | "missingDesign" | "ready";
 
 export function eventBadge(e: EventRecord): EventBadge {
   if (e.status === "closed") return "finished";
   if (e.status === "active") return "open";
+  if (e.hasData) return "paused";
   return e.designRemoteId ? "ready" : "missingDesign";
 }
 

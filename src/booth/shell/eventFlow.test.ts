@@ -16,26 +16,23 @@ describe("choiceFor", () => {
   const active = makeEvent({ id: 3, status: "active" });
 
   it("opens the active event and shows a closed one read-only", () => {
-    expect(choiceFor(active, [active, draft])).toEqual({ kind: "open" });
-    expect(choiceFor(makeEvent({ status: "closed" }), [active])).toEqual({ kind: "readonly" });
+    expect(choiceFor(active)).toEqual({ kind: "open" });
+    expect(choiceFor(makeEvent({ status: "closed" }))).toEqual({ kind: "readonly" });
   });
 
-  it("activates a draft when nothing else is active", () => {
-    expect(choiceFor(draft, [draft])).toEqual({ kind: "activate" });
-  });
-
-  it("reports the event in the way, because only one can be active", () => {
-    expect(choiceFor(draft, [active, draft])).toEqual({ kind: "conflict", active });
+  it("switches to a draft whether or not another event is open", () => {
+    expect(choiceFor(draft)).toEqual({ kind: "switch" });
     expect(activeEvent([draft, active])).toBe(active);
     expect(activeEvent([draft])).toBeNull();
   });
 });
 
 describe("eventBadge", () => {
-  it("is finished, open, missing design or ready", () => {
+  it("is finished, open, paused, missing design or ready", () => {
     expect(eventBadge(makeEvent({ status: "closed", designRemoteId: "d" }))).toBe("finished");
     expect(eventBadge(makeEvent({ status: "active" }))).toBe("open");
     expect(eventBadge(makeEvent())).toBe("missingDesign");
+    expect(eventBadge(makeEvent({ hasData: true }))).toBe("paused");
     expect(eventBadge(makeEvent({ designRemoteId: "d" }))).toBe("ready");
   });
 });

@@ -14,6 +14,7 @@ export const TYPE_KEYS: Record<EventType, TKey> = {
 export const BADGE_KEYS: Record<EventBadge, TKey> = {
   ready: "opBadgeReady",
   open: "opBadgeOpen",
+  paused: "opBadgePaused",
   missingDesign: "opBadgeMissingDesign",
   finished: "opBadgeFinished",
 };

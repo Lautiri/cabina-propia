@@ -1,17 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { makeT } from "../../lib/booth/i18n";
 import { DEFAULT_SETTINGS } from "../../lib/booth/settings";
 import { makeEvent } from "./testEvent";
 
-const state = vi.hoisted(() => ({ autoStart: false, active: false }));
+const state = vi.hoisted(() => ({ autoStart: false, active: false, mode: "booth" }));
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (cmd: string) => {
     const events = [{ ...makeEvent({ id: 1, name: "Boda Ana" }), status: state.active ? "active" : "draft" }];
     if (cmd === "list_events") return events;
     if (cmd === "verify_operator_pin") return true;
+    if (cmd === "get_api_config") return { baseUrl: "", keyLabel: "", hasKey: false };
     return null;
   }),
   Channel: class {},
@@ -28,11 +29,17 @@ vi.mock("../../lib/booth/events", async (original) => ({
   },
   getStartGate: async () => ({ allowed: true, reason: null }),
 }));
-vi.mock("../../lib/mirror/api", () => ({ loadScript: async () => ({ intro: [], perShot: [] }), loadLastMode: async () => "booth", rememberMode: async () => undefined }));
+vi.mock("../../lib/mirror/api", () => ({ loadScript: async () => ({ intro: [], perShot: [] }), loadLastMode: async () => state.mode, rememberMode: async () => undefined }));
 vi.mock("../../lib/booth/uploads", () => ({ getUploadCounts: async () => ({ pending: 0 }), subscribeUploads: () => () => undefined }));
 vi.mock("../../lib/camera", () => ({ listCameras: async () => [] }));
 vi.mock("../../lib/compositor", () => ({ listLayouts: async () => [] }));
 vi.mock("../../lib/fleet", () => ({ reportFleetState: () => undefined }));
+vi.mock("../manual/ManualConsole", () => ({ default: ({ onClose }: { onClose: () => void }) => <button onClick={onClose}>leave console</button> }));
+vi.mock("../TriggerDiagnostics", () => ({ default: ({ onClose }: { onClose: () => void }) => <button onClick={onClose}>leave diagnostics</button> }));
+vi.mock("../editor/DesignEditor", () => ({
+  DesignEditor: ({ event, onClose }: { event: { name: string }; onClose: () => void }) => <button onClick={onClose}>leave editor of {event.name}</button>,
+}));
+vi.mock("../../mirror/MirrorGuest", () => ({ default: () => <p>guest screen</p>, MirrorGuest: () => <p>guest screen</p> }));
 vi.mock("../LivePreview", () => ({ default: () => null }));
 vi.mock("../useShareQr", () => ({ useShareQr: () => ({ status: "none" }) }));
 vi.mock("../useBooth", () => ({ useBooth: () => ({ state: { phase: "idle" }, send: () => undefined }) }));
@@ -50,6 +57,7 @@ vi.mock("../screens", () => {
     ReviewScreen: Empty,
     SelectScreen: Empty,
     ThanksScreen: Empty,
+    printWarningText: () => null,
   };
 });
 
@@ -57,10 +65,17 @@ import BoothApp from "../BoothApp";
 
 const t = makeT("es");
 const shortcut = () => fireEvent.keyDown(window, { key: "O", ctrlKey: true, shiftKey: true });
+/** The shortcut listener is attached by an effect, so press until the PIN pad shows up. */
+const askForPin = () =>
+  waitFor(() => {
+    if (!screen.queryByRole("button", { name: "1" })) shortcut();
+    screen.getByRole("button", { name: "1" });
+  });
 
 beforeEach(() => {
   state.autoStart = false;
   state.active = false;
+  state.mode = "booth";
 });
 afterEach(cleanup);
 
@@ -78,7 +93,7 @@ describe("BoothApp routing", () => {
     state.active = true;
     render(<BoothApp />);
     expect(await screen.findByText("guest screen")).toBeTruthy();
-    shortcut();
+    await askForPin();
     for (const d of ["1", "2", "3", "4"]) fireEvent.click(screen.getByRole("button", { name: d }));
     fireEvent.click(screen.getByRole("button", { name: t("pinEnter") }));
     expect(await screen.findByRole("heading", { name: "Boda Ana" })).toBeTruthy();
@@ -90,9 +105,73 @@ describe("BoothApp routing", () => {
     state.autoStart = true;
     render(<BoothApp />);
     await screen.findByText("guest screen");
-    shortcut();
+    await askForPin();
     for (const d of ["1", "2", "3", "4"]) fireEvent.click(screen.getByRole("button", { name: d }));
     fireEvent.click(screen.getByRole("button", { name: t("pinEnter") }));
     expect(await screen.findByRole("searchbox")).toBeTruthy();
+  });
+
+  const enterPin = () => {
+    for (const d of ["1", "2", "3", "4"]) fireEvent.click(screen.getByRole("button", { name: d }));
+    fireEvent.click(screen.getByRole("button", { name: t("pinEnter") }));
+  };
+  const click = async (name: string | RegExp) => fireEvent.click(await screen.findByRole("button", { name }));
+  const openPanel = async () => {
+    state.autoStart = true;
+    state.active = true;
+    render(<BoothApp />);
+    await screen.findByText("guest screen");
+    await askForPin();
+    enterPin();
+    await screen.findByRole("heading", { name: "Boda Ana" });
+  };
+
+  it("comes back to the panel from the manual console", async () => {
+    await openPanel();
+    await click(t("opGroupPhotos"));
+    await click(t("opModGallery"));
+    await click("leave console");
+    expect(await screen.findByRole("heading", { name: "Boda Ana" })).toBeTruthy();
+  });
+
+  it("comes back to the same module from the trigger diagnostics", async () => {
+    state.mode = "mirror";
+    await openPanel();
+    await click(new RegExp(t("opGroupEquipment")));
+    await click(t("opModDiagnostics"));
+    await click(t("opCalibrate"));
+    await click("leave diagnostics");
+    expect(await screen.findByRole("heading", { name: t("opModDiagnostics") })).toBeTruthy();
+  });
+
+  it("comes back to the design module from the editor", async () => {
+    await openPanel();
+    await click(t("opGroupConfigureBooth"));
+    await click(t("designSection"));
+    await click(t("opEditDesign"));
+    await click("leave editor of Boda Ana");
+    expect(await screen.findByRole("heading", { name: t("designSection") })).toBeTruthy();
+  });
+
+  const openQuickSettings = async () => {
+    state.autoStart = true;
+    state.active = true;
+    render(<BoothApp />);
+    await screen.findByText("guest screen");
+    await click(t("quickOpen"));
+    enterPin();
+  };
+
+  it("goes to the event panel from the quick settings", async () => {
+    await openQuickSettings();
+    await click(t("quickExit"));
+    expect(await screen.findByRole("heading", { name: "Boda Ana" })).toBeTruthy();
+  });
+
+  it("edits the design from the quick settings and then lands on the design module", async () => {
+    await openQuickSettings();
+    await click(t("quickEditDesign"));
+    await click("leave editor of Boda Ana");
+    expect(await screen.findByRole("heading", { name: t("designSection") })).toBeTruthy();
   });
 });
