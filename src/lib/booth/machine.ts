@@ -23,6 +23,10 @@ export interface MachineConfig {
   experience: Experience;
   /** Length of the video experience. */
   videoSeconds: number;
+  /** How long the photos are shown while the strip prints. */
+  printShowMs: number;
+  /** Record what happens between photos (photo strip only). */
+  sessionVideo: boolean;
 }
 
 export interface MachineConfigInput {
@@ -34,6 +38,8 @@ export interface MachineConfigInput {
   copies: number;
   experience?: Experience;
   videoSeconds?: number;
+  printShowSeconds?: number;
+  sessionVideo?: boolean;
 }
 
 export const THANKS_MS = 8_000;
@@ -52,6 +58,8 @@ export function buildMachineConfig(s: MachineConfigInput, slots: number): Machin
     copies: s.copies,
     experience: s.experience ?? "strip",
     videoSeconds: s.videoSeconds ?? 10,
+    printShowMs: (s.printShowSeconds ?? 45) * 1000,
+    sessionVideo: (s.sessionVideo ?? false) && (s.experience ?? "strip") === "strip",
   };
 }
 
@@ -93,6 +101,10 @@ export interface BoothState {
   clipProgress: number;
   /** The finished clip, while the guest reviews it and on the thanks screen. */
   clip: ClipResult | null;
+  /** The session video is being recorded right now (drives the chip). */
+  videoRecording: boolean;
+  /** The encoded session video, shown in the print show once ready. */
+  sessionClip: ClipResult | null;
   lastActivityAt: number;
   phaseSince: number;
 }
@@ -103,6 +115,10 @@ export type BoothEvent = { now: number } & (
   | { type: "tick" }
   | { type: "touch" }
   | { type: "reset" }
+  /** Leaves the final screen before its time is up. */
+  | { type: "done" }
+  | { type: "videoRecording"; session: number; on: boolean }
+  | { type: "videoReady"; session: number; clip: ClipResult }
   | { type: "retake" }
   | { type: "accept" }
   | { type: "toggle"; captureId: number }
@@ -129,6 +145,9 @@ export type Effect =
   | { type: "compose"; captureIds: number[]; session: number }
   | { type: "print"; compositionId: number; copies: number; session: number }
   | { type: "recordClip"; kind: ClipKind; seconds: number; session: number }
+  | { type: "startSessionVideo"; session: number }
+  | { type: "finishSessionVideo" }
+  | { type: "cancelSessionVideo" }
   | { type: "cancelTimers" };
 
 const NONE: Effect[] = [];
@@ -150,6 +169,8 @@ export function initialState(config: MachineConfig, now = 0): BoothState {
     share: "off",
     clipProgress: 0,
     clip: null,
+    videoRecording: false,
+    sessionClip: null,
     lastActivityAt: now,
     phaseSince: now,
   };
@@ -159,11 +180,19 @@ type Result = [BoothState, Effect[]];
 
 const stay = (s: BoothState): Result => [s, NONE];
 
+/** Phases where leaving means nobody will take the session home. */
+const DISCARDABLE: Phase[] = ["countdown", "capturing", "reviewing", "selecting", "composing", "error"];
+
 function toIdle(s: BoothState, now: number): Result {
-  return [
-    { ...initialState(s.config, now), session: s.session + 1, cameraOk: s.cameraOk },
-    [{ type: "cancelTimers" }],
-  ];
+  const effects: Effect[] = [{ type: "cancelTimers" }];
+  if (s.config.sessionVideo && DISCARDABLE.includes(s.phase)) effects.push({ type: "cancelSessionVideo" });
+  return [{ ...initialState(s.config, now), session: s.session + 1, cameraOk: s.cameraOk }, effects];
+}
+
+/** Starts a countdown and, with it, a fresh take of the session video. */
+function beginShooting(s: BoothState, now: number, patch: Partial<BoothState>): Result {
+  const [next, effects] = enterCountdown(s, now, 0, { ...patch, videoRecording: false, sessionClip: null });
+  return [next, next.config.sessionVideo ? [{ type: "startSessionVideo", session: next.session }, ...effects] : effects];
 }
 
 function enterCountdown(s: BoothState, now: number, leadMs: number, patch: Partial<BoothState> = {}): Result {
@@ -181,7 +210,12 @@ function enterCountdown(s: BoothState, now: number, leadMs: number, patch: Parti
 }
 
 function enterError(s: BoothState, kind: ErrorKind, now: number): Result {
-  return [{ ...s, phase: "error", error: kind, lastActivityAt: now, phaseSince: now }, [{ type: "cancelTimers" }]];
+  const effects: Effect[] = [{ type: "cancelTimers" }];
+  // A compose error is retried with the same photos, so their video stays.
+  const discard = s.config.sessionVideo && kind === "camera";
+  if (discard) effects.push({ type: "cancelSessionVideo" });
+  const video = discard ? { videoRecording: false, sessionClip: null } : {};
+  return [{ ...s, ...video, phase: "error", error: kind, lastActivityAt: now, phaseSince: now }, effects];
 }
 
 function startCompose(s: BoothState, ids: number[], now: number): Result {
@@ -211,12 +245,25 @@ export function reduce(s: BoothState, e: BoothEvent): Result {
     }
 
     case "shareState":
-      return s.phase === "thanks" ? stay({ ...s, share: e.share }) : stay(s);
+      return s.phase === "thanks" || s.phase === "printing" ? stay({ ...s, share: e.share }) : stay(s);
+
+    case "done":
+      return s.phase === "thanks" || s.phase === "printing" ? toIdle(s, e.now) : stay(s);
+
+    case "videoRecording":
+      if (e.session !== s.session || s.phase === "idle" || e.on === s.videoRecording) return stay(s);
+      return stay({ ...s, videoRecording: e.on });
+
+    case "videoReady":
+      if (e.session !== s.session || s.phase === "idle") return stay(s);
+      return stay({ ...s, sessionClip: e.clip });
 
     case "touch":
       return s.phase === "idle" ? stay(s) : stay({ ...s, lastActivityAt: e.now });
 
     case "tick": {
+      // The show lasts the configured time: inactivity never cuts it.
+      if (s.phase === "printing" && e.now - s.phaseSince >= s.config.printShowMs) return toIdle(s, e.now);
       if (s.phase === "thanks") {
         const holding = s.share === "pending" || s.share === "ready";
         if (e.now - s.phaseSince >= (holding ? s.config.thanksQrMs : s.config.thanksMs)) return toIdle(s, e.now);
@@ -227,7 +274,7 @@ export function reduce(s: BoothState, e: BoothEvent): Result {
 
     case "start":
       if (s.phase !== "idle" || !s.cameraOk) return stay(s);
-      return enterCountdown(s, e.now, 0, {
+      return beginShooting(s, e.now, {
         session: s.session + 1,
         shotIndex: 0,
         captureIds: [],
@@ -262,7 +309,10 @@ export function reduce(s: BoothState, e: BoothEvent): Result {
       if (captureIds.length < s.config.shots) {
         return enterCountdown({ ...s, captureIds }, e.now, s.config.delayBetweenShotsMs, { shotIndex: s.shotIndex + 1 });
       }
-      return stay({ ...s, captureIds, phase: "reviewing", lastActivityAt: e.now, phaseSince: e.now });
+      return [
+        { ...s, captureIds, phase: "reviewing", videoRecording: false, lastActivityAt: e.now, phaseSince: e.now },
+        s.config.sessionVideo ? [{ type: "finishSessionVideo" }] : NONE,
+      ];
     }
 
     case "captureFailed":
@@ -272,12 +322,13 @@ export function reduce(s: BoothState, e: BoothEvent): Result {
     case "retry": {
       if (s.phase !== "error") return stay(s);
       if (s.error === "compose") return startCompose({ ...s, error: null }, s.selected, e.now);
-      return enterCountdown(s, e.now, 0, { error: null });
+      // A camera error discarded the take, so retrying records again; photos already taken are kept.
+      return s.error === "camera" ? beginShooting(s, e.now, { error: null }) : enterCountdown(s, e.now, 0, { error: null });
     }
 
     case "retake":
       if ((s.phase !== "reviewing" && s.phase !== "clipReview") || s.retakesUsed >= s.config.maxRetakes) return stay(s);
-      return enterCountdown(s, e.now, 0, {
+      return beginShooting(s, e.now, {
         captureIds: [],
         selected: [],
         shotIndex: 0,
@@ -337,8 +388,8 @@ export function reduce(s: BoothState, e: BoothEvent): Result {
       return enterError(s, "clip", e.now);
 
     case "printResult":
-      if (s.phase !== "printing" || e.session !== s.session) return stay(s);
-      // The composition is already saved: a print problem never blocks the guest's farewell.
-      return stay({ ...s, phase: "thanks", printWarning: e.ok ? null : e.reason, phaseSince: e.now });
+      // The composition is already saved: a print problem never cuts the show, it only adds a note.
+      if (s.phase !== "printing" || e.session !== s.session || e.ok) return stay(s);
+      return stay({ ...s, printWarning: e.reason });
   }
 }

@@ -5,6 +5,7 @@
 import type { BoothEvent, Effect, PrintWarning } from "./machine";
 import type { PrinterStatus } from "../printing";
 import type { ClipKind, ClipPhase, ClipResult } from "../media/clip";
+import type { SessionVideoRecorder } from "../media/sessionVideo";
 
 export type PrintOutcome = { ok: true } | { ok: false; reason: PrintWarning };
 
@@ -23,6 +24,7 @@ export interface ControllerDeps {
   ): Promise<ClipResult>;
   /** Stops a clip job whose guest walked away. */
   cancelClip?(jobId: number): Promise<unknown>;
+  sessionVideo?: SessionVideoRecorder;
 }
 
 /** The job is queued either way; this only decides which message the guest sees. */
@@ -105,6 +107,15 @@ export function createEffectRunner(deps: ControllerDeps, send: (event: BoothEven
             );
           break;
         }
+        case "startSessionVideo":
+          deps.sessionVideo?.start(fx.session);
+          break;
+        case "finishSessionVideo":
+          deps.sessionVideo?.finish();
+          break;
+        case "cancelSessionVideo":
+          deps.sessionVideo?.cancel();
+          break;
         case "print":
           deps.print(fx.compositionId, fx.copies).then(
             (outcome) =>
@@ -125,6 +136,7 @@ export function createEffectRunner(deps: ControllerDeps, send: (event: BoothEven
     dispose() {
       disposed = true;
       clearTimers();
+      deps.sessionVideo?.dispose();
     },
   };
 }

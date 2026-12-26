@@ -10,7 +10,7 @@ export type QrState =
   /** No upload for this guest (feature not set up): show nothing. */
   | { status: "off" }
   | { status: "pending"; compositionId: number; since: number }
-  | { status: "ready"; compositionId: number; shareUrl: string; qrSvg: string }
+  | { status: "ready"; compositionId: number; shareUrl: string; qrSvg: string; coversSession?: boolean }
   /** Timed out, failed or offline: the photo uploads later; the operator can hand over the link. */
   | { status: "offline"; compositionId: number };
 
@@ -23,15 +23,19 @@ export interface ShareStatusDto {
   state: UploadStatusState;
   shareUrl: string | null;
   qrSvg: string | null;
+  /** Set when the platform links every file of the session: `qrSvg` then covers photos and video. */
+  sessionShareUrl?: string | null;
 }
 
 export type QrEvent =
   | { type: "thanksEntered"; compositionId: number; now: number }
   | { type: "status"; compositionId: number; now: number; status: ShareStatusDto | null }
-  | { type: "share"; compositionId: number; shareUrl: string; qrSvg: string }
+  | { type: "share"; compositionId: number; shareUrl: string; qrSvg: string; sessionShareUrl?: string | null }
   | { type: "connectivity"; online: boolean }
   | { type: "tick"; now: number }
   | { type: "reset" };
+
+const covers = (sessionShareUrl: string | null | undefined) => (sessionShareUrl ? { coversSession: true } : {});
 
 export function reduceQr(s: QrState, e: QrEvent): QrState {
   switch (e.type) {
@@ -43,14 +47,14 @@ export function reduceQr(s: QrState, e: QrEvent): QrState {
 
     case "share":
       if (s.status === "off" || s.status === "ready" || s.compositionId !== e.compositionId) return s;
-      return { status: "ready", compositionId: e.compositionId, shareUrl: e.shareUrl, qrSvg: e.qrSvg };
+      return { status: "ready", compositionId: e.compositionId, shareUrl: e.shareUrl, qrSvg: e.qrSvg, ...covers(e.sessionShareUrl) };
 
     case "status": {
       if (s.status === "off" || s.status === "ready" || s.compositionId !== e.compositionId) return s;
       const st = e.status;
       if (st === null) return initialQr;
       if (st.state === "done" && st.shareUrl && st.qrSvg) {
-        return { status: "ready", compositionId: e.compositionId, shareUrl: st.shareUrl, qrSvg: st.qrSvg };
+        return { status: "ready", compositionId: e.compositionId, shareUrl: st.shareUrl, qrSvg: st.qrSvg, ...covers(st.sessionShareUrl) };
       }
       if (st.state === "failed" || st.state === "cancelled") return { status: "offline", compositionId: e.compositionId };
       return s;

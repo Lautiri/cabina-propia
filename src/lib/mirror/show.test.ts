@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import { buildMirrorConfig, initialMirrorState, reduceMirror, type MirrorEffect, type MirrorEvent, type MirrorState } from "./machine";
+import { DEFAULT_SCRIPT } from "./script";
+
+const input = { script: DEFAULT_SCRIPT, shotsPerSession: 1, slots: 1, posePrompts: false, cooldownSeconds: 2, print: true, copies: 1 };
+const config = buildMirrorConfig({ ...input, printShowSeconds: 45, sessionVideo: true });
+
+function step(s: MirrorState, e: Record<string, unknown>): [MirrorState, MirrorEffect[]] {
+  return reduceMirror(s, { now: 0, ...e } as MirrorEvent);
+}
+
+/** Runs timers and captures until `until` is reached, collecting effects. */
+function drive(until: MirrorState["phase"], cfg = config): [MirrorState, MirrorEffect[]] {
+  let [s, all] = step(initialMirrorState(cfg), { type: "trigger" });
+  while (s.phase !== until) {
+    const e =
+      s.phase === "capturing"
+        ? { type: "captureDone", session: s.session, captureId: 1 }
+        : s.phase === "composing"
+          ? { type: "composeDone", session: s.session, compositionId: 9 }
+          : { type: "timer", id: s.timerId };
+    const [next, fx] = step(s, e);
+    s = next;
+    all = [...all, ...fx];
+  }
+  return [s, all];
+}
+const types = (fx: MirrorEffect[]) => fx.map((f) => f.type);
+
+describe("mirror print show", () => {
+  it("stays on the show for the configured time, then cools down", () => {
+    const [s, fx] = drive("thanks");
+    expect(fx.filter((f) => f.type === "setTimer").pop()).toMatchObject({ ms: 45_000 });
+    expect(step(s, { type: "timer", id: s.timerId, now: 45_000 })[0].phase).toBe("cooldown");
+  });
+
+  it("can be left early with the done button", () => {
+    expect(step(drive("thanks")[0], { type: "done" })[0].phase).toBe("cooldown");
+    expect(step(drive("reveal")[0], { type: "done" })[0].phase).toBe("reveal");
+  });
+
+  it("keeps the short farewell without printing", () => {
+    const [, fx] = drive("thanks", buildMirrorConfig({ ...input, print: false, printShowSeconds: 45 }));
+    expect(fx.filter((f) => f.type === "setTimer").pop()).toMatchObject({ ms: 6000 });
+  });
+});
+
+describe("mirror session video", () => {
+  it("starts once with the first countdown and finishes after the last shot", () => {
+    const [, fx] = drive("composing");
+    expect(types(fx).filter((t) => t === "startSessionVideo")).toHaveLength(1);
+    expect(types(fx).indexOf("finishSessionVideo")).toBeGreaterThan(types(fx).indexOf("capture"));
+  });
+
+  it("is cancelled by a reset or a camera error before the strip exists", () => {
+    const [s] = drive("capturing");
+    expect(types(step(s, { type: "reset" })[1])).toContain("cancelSessionVideo");
+    expect(types(step(s, { type: "cameraStatus", ok: false })[1])).toContain("cancelSessionVideo");
+  });
+
+  it("is kept after the strip exists", () => {
+    expect(types(step(drive("thanks")[0], { type: "reset" })[1])).not.toContain("cancelSessionVideo");
+  });
+
+  it("stores the recording flag and the clip", () => {
+    const [s] = drive("capturing");
+    expect(step(s, { type: "videoRecording", session: s.session, on: true })[0].videoRecording).toBe(true);
+    const clip = { jobId: 1, mediaId: 2, kind: "video", width: 1, height: 1, uploadId: null };
+    expect(step(drive("thanks")[0], { type: "videoReady", session: 1, clip })[0].sessionClip).toEqual(clip);
+  });
+});

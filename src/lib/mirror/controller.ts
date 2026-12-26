@@ -3,6 +3,7 @@ import type { PrintOutcome } from "../booth/controller";
 import type { MirrorEffect, MirrorEvent } from "./machine";
 import type { SoundCue } from "./script";
 import type { ClipKind, ClipPhase, ClipResult } from "../media/clip";
+import type { SessionVideoRecorder } from "../media/sessionVideo";
 
 export interface MirrorDeps {
   now(): number;
@@ -17,6 +18,7 @@ export interface MirrorDeps {
     onQueued: (jobId: number) => void,
   ): Promise<ClipResult>;
   cancelClip?(jobId: number): Promise<unknown>;
+  sessionVideo?: SessionVideoRecorder;
 }
 
 export function createMirrorRunner(deps: MirrorDeps, send: (event: MirrorEvent) => void) {
@@ -49,6 +51,15 @@ export function createMirrorRunner(deps: MirrorDeps, send: (event: MirrorEvent) 
             timer = null;
             emit({ type: "timer", id: fx.id, now: deps.now() });
           }, fx.ms);
+          break;
+        case "startSessionVideo":
+          deps.sessionVideo?.start(fx.session);
+          break;
+        case "finishSessionVideo":
+          deps.sessionVideo?.finish();
+          break;
+        case "cancelSessionVideo":
+          deps.sessionVideo?.cancel();
           break;
         case "sound":
           deps.playSound(fx.cue);
@@ -109,6 +120,7 @@ export function createMirrorRunner(deps: MirrorDeps, send: (event: MirrorEvent) 
     dispose() {
       disposed = true;
       clearTimer();
+      deps.sessionVideo?.dispose();
     },
   };
 }

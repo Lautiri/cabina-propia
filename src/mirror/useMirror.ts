@@ -10,6 +10,7 @@ import type { MirrorScript } from "../lib/mirror/script";
 import { deriveMirrorSessionEvents } from "../lib/mirror/sessions";
 import { createSoundPlayer } from "../lib/mirror/sound";
 import { cancelMediaJob, runClip } from "../lib/media/api";
+import { tauriSessionVideo } from "../lib/media/sessionVideo";
 import { enqueuePrint, listPrinters, printerStatus } from "../lib/printing";
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -39,6 +40,8 @@ export function useMirror(
         copies: flow.copies,
         experience: flow.experience,
         videoSeconds: flow.videoSeconds,
+        printShowSeconds: flow.printShowSeconds,
+        sessionVideo: flow.sessionVideo,
       }),
     [
       script,
@@ -50,6 +53,8 @@ export function useMirror(
       flow.copies,
       flow.experience,
       flow.videoSeconds,
+      flow.printShowSeconds,
+      flow.sessionVideo,
     ],
   );
   const [state, setState] = useState<MirrorState>(() => initialMirrorState(config, Date.now()));
@@ -89,6 +94,10 @@ export function useMirror(
       recordClip: (kind, seconds, onProgress, onQueued) =>
         runClip({ kind, seconds, mirror: live.current.flow.mirrorPreview }, onProgress, onQueued),
       cancelClip: (jobId) => cancelMediaJob(jobId),
+      sessionVideo: tauriSessionVideo(cancelMediaJob, {
+        recording: (session, on) => send({ type: "videoRecording", session, on }),
+        ready: (session, clip) => send({ type: "videoReady", session, clip }),
+      }),
       print: async (compositionId, copies) => {
         const printer = live.current.flow.printer ?? undefined;
         try {

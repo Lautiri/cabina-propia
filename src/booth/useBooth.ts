@@ -6,6 +6,7 @@ import { createEffectRunner, printOutcomeFromStatus, type ControllerDeps } from 
 import { finishSession, limitCodeFromError, startSession, type LimitCode } from "../lib/booth/events";
 import { buildMachineConfig, initialState, reduce, type BoothEvent, type BoothState } from "../lib/booth/machine";
 import { cancelMediaJob, runClip } from "../lib/media/api";
+import { tauriSessionVideo } from "../lib/media/sessionVideo";
 import { createSessionTracker, deriveSessionEvents } from "../lib/booth/sessions";
 import type { BoothSettings } from "../lib/booth/settings";
 
@@ -48,6 +49,10 @@ export function useBooth(settings: BoothSettings, slots: number, deviceId: strin
       recordClip: (kind, seconds, onProgress, onQueued) =>
         runClip({ kind, seconds, mirror: live.current.settings.mirrorPreview }, onProgress, onQueued),
       cancelClip: (jobId) => cancelMediaJob(jobId),
+      sessionVideo: tauriSessionVideo(cancelMediaJob, {
+        recording: (session, on) => send({ type: "videoRecording", session, on }),
+        ready: (session, clip) => send({ type: "videoReady", session, clip }),
+      }),
       print: async (compositionId, copies) => {
         const printer = live.current.settings.printer ?? undefined;
         try {
