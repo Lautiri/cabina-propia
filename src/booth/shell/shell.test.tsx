@@ -27,7 +27,6 @@ const handlers: Record<string, (args: any) => unknown> = {
     events = events.map((e) => (e.id === eventId ? { ...e, designRemoteId: remoteId } : e));
     return events.find((e) => e.id === eventId);
   },
-  operator_pin_is_default: () => true,
   get_api_config: () => ({ baseUrl: "", keyLabel: "", hasKey: false }),
   close_event: ({ id }) => {
     events = events.map((e) => (e.id === id ? { ...e, status: "closed" } : e));
@@ -256,12 +255,4 @@ describe("panel", () => {
     await waitFor(() => expect(called("assign_event_design")).toEqual([{ eventId: 1, remoteId: "d9" }]));
   });
 
-  it("changes the PIN", async () => {
-    panel("security");
-    fireEvent.change(await screen.findByLabelText(t("currentPin")), { target: { value: "1234" } });
-    fireEvent.change(screen.getByLabelText(t("newPin")), { target: { value: "5678" } });
-    fireEvent.click(button(t("changePin")));
-    expect(await screen.findByText(t("pinChanged"))).toBeTruthy();
-    expect(called("change_operator_pin")).toEqual([{ current: "1234", new: "5678" }]);
-  });
 });

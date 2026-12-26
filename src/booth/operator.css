@@ -62,96 +62,7 @@
   border-color: #d9857a;
 }
 
-/* Operator-facing screens in the paper look (PIN, settings panels). Loaded after booth.css. */
-
-/* PIN dialog */
-.op-pin-backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 50;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(22, 32, 26, 0.55);
-  font-family: var(--font-text);
-}
-.op-pin-card {
-  width: min(92vw, 420px);
-  padding: 28px;
-  box-sizing: border-box;
-  border-radius: 24px;
-  background: var(--paper);
-  border: 1px solid var(--line);
-  color: var(--ink);
-  text-align: center;
-}
-.op-pin-card h2 {
-  font-size: 28px;
-  margin-bottom: 12px;
-}
-.op-pin-dots {
-  margin: 8px 0;
-  min-height: 44px;
-  display: grid;
-  place-items: center;
-  font-size: 28px;
-  letter-spacing: 6px;
-  background: var(--field);
-  border: 1.5px solid var(--line);
-  border-radius: var(--radius-field);
-}
-.op-pin-msg {
-  min-height: 24px;
-  margin: 0 0 12px;
-  color: #a8281a;
-  font-weight: 600;
-}
-.op-keypad {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
-}
-.op-keypad button {
-  min-height: 72px;
-  border: 1.5px solid var(--ink);
-  border-radius: 20px;
-  background: var(--card);
-  color: var(--ink);
-  font: 400 30px/1.2 var(--font-display);
-  cursor: pointer;
-  transition: transform 0.12s ease;
-  text-transform: uppercase;
-}
-.op-keypad button:active:not(:disabled) {
-  transform: scale(0.95);
-  background: var(--line);
-}
-.op-keypad button.enter {
-  background: var(--coral-ink);
-  border-color: var(--coral-ink);
-  color: #fff;
-  font: 700 18px var(--font-text);
-}
-.op-keypad button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-.op-pin-cancel {
-  margin-top: 16px;
-  min-height: 48px;
-  padding: 0 16px;
-  background: none;
-  border: 0;
-  color: var(--muted);
-  font: 600 16px var(--font-text);
-  text-decoration: underline;
-  cursor: pointer;
-}
-.op-keypad button:focus-visible,
-.op-pin-cancel:focus-visible {
-  outline: 2px solid var(--coral);
-  outline-offset: 2px;
-}
+/* Operator-facing screens in the paper look (settings panels). Loaded after booth.css. */
 
 /* Settings: paper look; also restyles the shared sections (Media, Mirror) rendered inside. */
 .op-settings.settings {
@@ -301,14 +212,6 @@
   color: var(--muted);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .op-keypad button {
-    transition: none;
-  }
-  .op-keypad button:active:not(:disabled) {
-    transform: none;
-  }
-}
 .op-stepper.invalid .field-error {
   display: block;
 }

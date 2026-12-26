@@ -13,12 +13,6 @@ export async function saveSettings(settings: BoothSettings): Promise<ValidationR
   return { ok: true, value: parseSettings(saved) };
 }
 
-export const verifyOperatorPin = (pin: string) => invoke<boolean>("verify_operator_pin", { pin });
-
-export const changeOperatorPin = (current: string, newPin: string) =>
-  invoke<void>("change_operator_pin", { current, new: newPin });
-
-export const operatorPinIsDefault = () => invoke<boolean>("operator_pin_is_default");
 
 export const printTestPage = (args: { printer: string; overscanPct: number; offsetXPct: number; offsetYPct: number }) =>
   invoke<void>("print_test_page", args);

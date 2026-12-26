@@ -1,4 +1,4 @@
-/** Hidden operator access: corner taps or a keyboard shortcut, then a PIN with lockout. */
+/** Hidden operator access: corner taps or a keyboard shortcut. */
 
 export const CORNER_SIZE_PX = 120;
 export const TAPS_REQUIRED = 5;
@@ -14,18 +14,3 @@ export function registerCornerTap(taps: number[], now: number): { taps: number[]
 
 export const isOperatorShortcut = (e: { ctrlKey: boolean; shiftKey: boolean; key: string }) =>
   e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "o";
-
-/** Seconds the PIN pad stays locked after `failures` consecutive wrong PINs. */
-export function pinLockSeconds(failures: number): number {
-  if (failures >= 10) return 120;
-  if (failures >= 5) return 30;
-  return 0;
-}
-
-/** Failed PIN attempts of this run. Kept here so closing and reopening the pad cannot reset the lockout. */
-export const pinAttempts = { failures: 0, lockedUntil: 0 };
-
-export function resetPinAttempts() {
-  pinAttempts.failures = 0;
-  pinAttempts.lockedUntil = 0;
-}

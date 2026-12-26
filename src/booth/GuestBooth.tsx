@@ -1,5 +1,5 @@
 /** The guest booth: live camera plus the screen of the current phase, themed by the event. */
-import { useCallback, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, type CSSProperties } from "react";
 import type { EffectiveSettings } from "../lib/booth/events";
 import { makeT } from "../lib/booth/i18n";
 import { showDurationMs, willPrint, type BoothState } from "../lib/booth/machine";
@@ -44,10 +44,9 @@ interface Props {
   onApplied: () => void;
   onEditDesign: () => void;
   onExit: () => void;
-  children?: ReactNode;
 }
 
-export default function GuestBooth({ state, flow, send, deviceId, active, blocked, qr, onCameraStatus, onApplied, onEditDesign, onExit, children }: Props) {
+export default function GuestBooth({ state, flow, send, deviceId, active, blocked, qr, onCameraStatus, onApplied, onEditDesign, onExit }: Props) {
   const quick = useQuickSettings(flow, onApplied);
   const settings = quick.view;
   const t = useMemo(() => makeT(settings.language), [settings.language]);
@@ -115,7 +114,6 @@ export default function GuestBooth({ state, flow, send, deviceId, active, blocke
       )}
       {state.phase === "thanks" && <ThanksScreen {...props} />}
       {state.phase === "error" && <ErrorScreen {...props} />}
-      {children}
     </div>
   );
 }

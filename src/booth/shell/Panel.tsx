@@ -12,7 +12,6 @@ import LimitsModule from "./LimitsModule";
 import { errorText } from "./labels";
 import type { ModuleId } from "./nav";
 import type { OperatorShellProps } from "./OperatorShell";
-import SecurityModule from "./SecurityModule";
 import SettingsModule from "./SettingsModule";
 import Sidebar from "./Sidebar";
 
@@ -148,9 +147,6 @@ export default function Panel(props: Props) {
       break;
     case "limits":
       content = <LimitsModule key={event.id} t={t} event={event} onEventChanged={eventChanged} onDirty={setDirty} />;
-      break;
-    case "security":
-      content = <SecurityModule t={t} />;
       break;
     case "diagnostics":
       content = <DiagnosticsModule t={t} mode={mode} eventId={event.id} onCalibrate={props.onOpenDiagnostics} />;

@@ -8,7 +8,6 @@ import type { QrState } from "../lib/booth/shareQr";
 
 vi.mock("../lib/booth/api", () => ({
   captureThumbnailUrl: vi.fn(async (id: number) => `blob:thumb-${id}`),
-  verifyOperatorPin: vi.fn(async () => true),
   loadSettings: vi.fn(async () => ({})),
   saveSettings: vi.fn(async () => ({ ok: true })),
 }));
@@ -152,19 +151,17 @@ describe("guest booth quick settings", () => {
     onEditDesign: vi.fn(),
     onExit: vi.fn(),
   });
-  const unlock = async () => {
+  const openPanel = async () => {
     fireEvent.click(screen.getByRole("button", { name: t("quickOpen") }));
-    for (const d of ["1", "2", "3", "4"]) fireEvent.click(screen.getByRole("button", { name: d }));
-    fireEvent.click(screen.getByRole("button", { name: t("pinEnter") }));
     await flush();
   };
 
-  it("themes the root and asks the PIN without starting a session", () => {
+  it("themes the root and opens the panel from the arrow without starting a session", () => {
     const p = props();
     const { container } = render(<GuestBooth {...p} />);
     expect((container.firstChild as HTMLElement).style.getPropertyValue("--th-bg")).toBe("#b80d1a");
     fireEvent.click(screen.getByRole("button", { name: t("quickOpen") }));
-    expect(screen.getByRole("dialog", { name: t("pinTitle") })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: t("quickOpen") })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: new RegExp(t("startCta")) }));
     expect(p.send).not.toHaveBeenCalled();
   });
@@ -172,7 +169,7 @@ describe("guest booth quick settings", () => {
   it("applies a change live, saves it on the event and offers design and panel", async () => {
     const p = props();
     render(<GuestBooth {...p} />);
-    await unlock();
+    await openPanel();
     fireEvent.change(screen.getByLabelText(t("quickButtonText")), { target: { value: "Dale" } });
     expect(screen.getByRole("button", { name: /Dale$/ })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: `${t("quickMore")} ${t("quickCountdown")}` }));
@@ -182,7 +179,7 @@ describe("guest booth quick settings", () => {
     fireEvent.click(screen.getByRole("button", { name: t("quickEditDesign") }));
     await flush();
     expect(p.onEditDesign).toHaveBeenCalled();
-    await unlock();
+    await openPanel();
     fireEvent.click(screen.getByRole("button", { name: t("quickExit") }));
     await flush();
     expect(p.onExit).toHaveBeenCalled();
@@ -191,7 +188,7 @@ describe("guest booth quick settings", () => {
   it("shows a save error", async () => {
     h.updates.mockRejectedValueOnce(new Error("locked"));
     render(<GuestBooth {...props()} />);
-    await unlock();
+    await openPanel();
     fireEvent.click(screen.getByRole("button", { name: `${t("quickMore")} ${t("quickCountdown")}` }));
     await advance(500);
     expect(screen.getByRole("alert").textContent).toContain(t("quickSaveError"));

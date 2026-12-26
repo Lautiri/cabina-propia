@@ -24,7 +24,6 @@ import { DEFAULT_SCRIPT, type MirrorScript } from "../lib/mirror/script";
 import { isAppMode, type AppMode } from "../lib/mirror/settings";
 import MirrorGuest from "../mirror/MirrorGuest";
 import TriggerDiagnostics from "./TriggerDiagnostics";
-import PinDialog from "./PinDialog";
 import ManualConsole from "./manual/ManualConsole";
 import { DesignEditor } from "./editor/DesignEditor";
 import OperatorShell, { type ShellRoute } from "./shell/OperatorShell";
@@ -45,7 +44,7 @@ import "./shell/shell.css";
 import "./guest.css";
 
 /** "booth" is the guest screen; everything else is behind the operator. */
-type View = "booth" | "pin" | "operator" | "manual" | "diagnostics" | "editor";
+type View = "booth" | "operator" | "manual" | "diagnostics" | "editor";
 
 export default function BoothApp() {
   /** Global settings: what the operator edits. */
@@ -91,7 +90,7 @@ export default function BoothApp() {
       booting.current = false;
       const lastMode = await loadLastMode();
       const launch = resolveLaunch({ autoStartLastMode: s.autoStartLastMode, lastMode, boot: true });
-      // Without auto-start the operator is in front, so no PIN is asked before the guest screen starts.
+      // Without auto-start the operator is in front, and starts the guest screen from there.
       if (launch.screen !== "mode") setView("operator");
       setShell(launch.screen === "mode" ? launch.mode : isAppMode(lastMode) ? lastMode : defaultMode(eff.mode));
     }
@@ -155,10 +154,9 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
 
   const openOperator = useCallback(() => {
     send({ type: "reset" });
-    setView("pin");
-  }, [send, setView]);
-  /** The guest screen (or the PIN over it) is in front. */
-  const guestUp = view === "booth" || view === "pin";
+    setRoute(flow.eventId === null ? { screen: "events" } : { screen: "panel", eventId: flow.eventId, module: "home" });
+    setView("operator");
+  }, [send, setRoute, setView, flow.eventId]);
 
   // Manual mode is invisible to the backend: tell the fleet agent while the operator console is open.
   useEffect(() => {
@@ -179,7 +177,7 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
   }, [view, state.phase, flow]);
 
   useEffect(() => {
-    if (!guestUp) return;
+    if (view !== "booth") return;
     const onDown = (e: PointerEvent) => {
       if (!isTopLeftCorner(e.clientX, e.clientY)) return;
       const r = registerCornerTap(tapsRef.current, Date.now());
@@ -198,7 +196,7 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
       window.removeEventListener("pointerdown", onDown, true);
       window.removeEventListener("keydown", onKey);
     };
-  }, [openOperator, guestUp]);
+  }, [openOperator, view]);
 
   const onCameraStatus = useCallback((ok: boolean) => send({ type: "cameraStatus", ok }), [send]);
 
@@ -249,28 +247,16 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
   }
 
   const blocked = gate ? t(limitMessageKey(gate)) : null;
-  const toPanel = () => {
-    send({ type: "reset" });
-    setRoute(flow.eventId === null ? { screen: "events" } : { screen: "panel", eventId: flow.eventId, module: "home" });
-    setView("operator");
-  };
   /** Straight to the editor of the running event; without one there is no design to edit. */
   const editDesign = async () => {
     const event = await listEvents().then((all) => all.find((e) => e.id === flow.eventId), () => undefined);
-    if (!event) return toPanel();
+    if (!event) return openOperator();
     send({ type: "reset" });
     // Closing the editor lands on the design module of this event.
     setRoute({ screen: "panel", eventId: event.id, module: "design" });
     setEditing(event);
     setView("editor");
   };
-  const pin = view === "pin" && (
-    <PinDialog
-      t={t}
-      onCancel={() => setView("booth")}
-      onSuccess={toPanel}
-    />
-  );
   if (shell === "mirror") {
     return (
       <div className="booth">
@@ -284,9 +270,8 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
           onLimit={setGate}
           onApplied={onRefresh}
           onEditDesign={() => void editDesign()}
-          onExit={toPanel}
+          onExit={openOperator}
         />
-        {pin}
       </div>
     );
   }
@@ -302,9 +287,7 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
       onCameraStatus={onCameraStatus}
       onApplied={onRefresh}
       onEditDesign={() => void editDesign()}
-      onExit={toPanel}
-    >
-      {pin}
-    </GuestBooth>
+      onExit={openOperator}
+    />
   );
 }

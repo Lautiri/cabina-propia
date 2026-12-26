@@ -17,7 +17,6 @@ export type ModuleId =
   | "camera"
   | "mirror"
   | "limits"
-  | "security"
   | "diagnostics";
 
 export type GroupId = "configure" | "photos" | "delivery" | "equipment";
@@ -81,7 +80,6 @@ export function navGroups(mode: AppMode, readOnly: boolean): NavGroup[] {
         { id: "camera", label: "opModCamera" },
         ...(mode === "mirror" ? [{ id: "mirror", label: "sectionMirror" } as const] : []),
         { id: "limits", label: "sectionLimits" },
-        { id: "security", label: "sectionSecurity" },
         { id: "diagnostics", label: "opModDiagnostics" },
       ],
     },

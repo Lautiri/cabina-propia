@@ -13,7 +13,6 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (cmd: string) => {
     const events = [{ ...makeEvent({ id: 1, name: "Boda Ana" }), status: state.active ? "active" : "draft" }];
     if (cmd === "list_events") return events;
-    if (cmd === "verify_operator_pin") return true;
     if (cmd === "get_api_config") return { baseUrl: "", keyLabel: "", hasKey: false };
     return null;
   }),
@@ -21,7 +20,6 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 vi.mock("../../lib/booth/api", () => ({
   loadSettings: async () => ({ ...DEFAULT_SETTINGS, autoStartLastMode: state.autoStart }),
-  verifyOperatorPin: async () => true,
 }));
 vi.mock("../../lib/booth/events", async (original) => ({
   ...(await original<typeof import("../../lib/booth/events")>()),
@@ -77,11 +75,11 @@ import BoothApp from "../BoothApp";
 
 const t = makeT("es");
 const shortcut = () => fireEvent.keyDown(window, { key: "O", ctrlKey: true, shiftKey: true });
-/** The shortcut listener is attached by an effect, so press until the PIN pad shows up. */
-const askForPin = () =>
+/** The shortcut listener is attached by an effect, so press until the operator panel shows up. */
+const openWithShortcut = () =>
   waitFor(() => {
-    if (!screen.queryByRole("button", { name: "1" })) shortcut();
-    screen.getByRole("button", { name: "1" });
+    shortcut();
+    expect(screen.queryByText("guest screen")).toBeNull();
   });
 
 beforeEach(() => {
@@ -95,49 +93,45 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("BoothApp routing", () => {
-  it("opens on the mode chooser without asking for the PIN", async () => {
+  it("opens on the mode chooser without any dialog", async () => {
     render(<BoothApp />);
     expect(await screen.findByRole("button", { name: /Cabina/ })).toBeTruthy();
-    expect(screen.queryByRole("dialog")).toBeNull();
     shortcut();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("auto-starts the guest screen and needs the PIN to come back to the event panel", async () => {
+  it.each(["booth", "mirror"])("goes from the %s guest screen straight to the event panel with the shortcut", async (mode) => {
+    state.mode = mode;
     state.autoStart = true;
     state.active = true;
     render(<BoothApp />);
     expect(await screen.findByText("guest screen")).toBeTruthy();
-    await askForPin();
-    for (const d of ["1", "2", "3", "4"]) fireEvent.click(screen.getByRole("button", { name: d }));
-    fireEvent.click(screen.getByRole("button", { name: t("pinEnter") }));
+    await openWithShortcut();
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(await screen.findByRole("heading", { name: "Boda Ana" })).toBeTruthy();
-    fireEvent.click(screen.getAllByRole("button", { name: t("opStartBooth") })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: t(mode === "mirror" ? "opStartMirror" : "opStartBooth") })[0]);
     expect(await screen.findByText("guest screen")).toBeTruthy();
   });
 
-  it("goes to the event list after the PIN when no event is open", async () => {
+  it("goes to the event list with the corner taps when no event is open", async () => {
     state.autoStart = true;
     render(<BoothApp />);
     await screen.findByText("guest screen");
-    await askForPin();
-    for (const d of ["1", "2", "3", "4"]) fireEvent.click(screen.getByRole("button", { name: d }));
-    fireEvent.click(screen.getByRole("button", { name: t("pinEnter") }));
+    await waitFor(() => {
+      for (let i = 0; i < 5; i++) fireEvent.pointerDown(window, { clientX: 5, clientY: 5 });
+      expect(screen.queryByText("guest screen")).toBeNull();
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(await screen.findByRole("searchbox")).toBeTruthy();
   });
 
-  const enterPin = () => {
-    for (const d of ["1", "2", "3", "4"]) fireEvent.click(screen.getByRole("button", { name: d }));
-    fireEvent.click(screen.getByRole("button", { name: t("pinEnter") }));
-  };
   const click = async (name: string | RegExp) => fireEvent.click(await screen.findByRole("button", { name }));
   const openPanel = async () => {
     state.autoStart = true;
     state.active = true;
     render(<BoothApp />);
     await screen.findByText("guest screen");
-    await askForPin();
-    enterPin();
+    await openWithShortcut();
     await screen.findByRole("heading", { name: "Boda Ana" });
   };
 
@@ -212,7 +206,6 @@ describe("BoothApp routing", () => {
     render(<BoothApp />);
     await screen.findByText("guest screen");
     await click(t("quickOpen"));
-    enterPin();
   };
 
   it("goes to the event panel from the quick settings", async () => {

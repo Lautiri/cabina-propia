@@ -7,7 +7,6 @@ import { makeT } from "../lib/booth/i18n";
 import { parseEffectiveSettings } from "../lib/booth/events";
 
 vi.mock("../lib/booth/api", () => ({
-  verifyOperatorPin: vi.fn(async () => true),
   loadSettings: vi.fn(async () => ({})),
   saveSettings: vi.fn(async () => ({ ok: true })),
 }));
@@ -38,8 +37,6 @@ function Waiting({ reloadMs }: { reloadMs: number }) {
 
 async function clearTheButtonText() {
   click(t("quickOpen"));
-  for (const d of ["1", "2", "3", "4"]) click(d);
-  click(t("pinEnter"));
   await advance(0);
   fireEvent.change(screen.getByLabelText(t("quickButtonText")), { target: { value: "" } });
 }

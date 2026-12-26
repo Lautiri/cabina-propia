@@ -10,7 +10,7 @@ const h = vi.hoisted(() => ({ state: null as unknown, qr: { status: "off" } as u
 
 vi.mock("./useMirror", () => ({ useMirror: () => ({ state: h.state, send: vi.fn(), revealUrl: null }) }));
 vi.mock("../booth/useShareQr", () => ({ useShareQr: () => h.qr }));
-vi.mock("../lib/booth/api", () => ({ captureThumbnailUrl: vi.fn(async (id: number) => `blob:${id}`), verifyOperatorPin: vi.fn() }));
+vi.mock("../lib/booth/api", () => ({ captureThumbnailUrl: vi.fn(async (id: number) => `blob:${id}`) }));
 vi.mock("../booth/LivePreview", () => ({ default: () => <div data-testid="preview" /> }));
 vi.mock("../booth/ClipPlayer", () => ({ default: () => <div /> }));
 vi.mock("../lib/mirror/triggers", () => ({

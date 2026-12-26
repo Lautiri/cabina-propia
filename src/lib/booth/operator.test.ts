@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CORNER_SIZE_PX, isOperatorShortcut, isTopLeftCorner, pinLockSeconds, registerCornerTap } from "./operator";
+import { CORNER_SIZE_PX, isOperatorShortcut, isTopLeftCorner, registerCornerTap } from "./operator";
 
 describe("corner tap gesture", () => {
   it("opens on the fifth tap within the window", () => {
@@ -38,14 +38,5 @@ describe("keyboard shortcut", () => {
     expect(isOperatorShortcut({ ctrlKey: true, shiftKey: true, key: "o" })).toBe(true);
     expect(isOperatorShortcut({ ctrlKey: true, shiftKey: false, key: "o" })).toBe(false);
     expect(isOperatorShortcut({ ctrlKey: false, shiftKey: true, key: "O" })).toBe(false);
-  });
-});
-
-describe("PIN lockout", () => {
-  it("locks after 5 consecutive failures and grows", () => {
-    expect(pinLockSeconds(4)).toBe(0);
-    expect(pinLockSeconds(5)).toBe(30);
-    expect(pinLockSeconds(6)).toBe(30);
-    expect(pinLockSeconds(10)).toBe(120);
   });
 });

@@ -1,5 +1,5 @@
 /**
- * Quick settings of the waiting screen (booth and mirror): a small arrow, the operator PIN and a panel.
+ * Quick settings of the waiting screen (booth and mirror): a small arrow and a panel.
  * Changes show at once, are saved debounced on the active event (or the global settings without one)
  * and then the app reloads the effective settings.
  */
@@ -9,10 +9,9 @@ import { updateEventOverrides, type EffectiveSettings } from "../lib/booth/event
 import type { TFunction, TKey } from "../lib/booth/i18n";
 import { createQuickSaver, toEventPatch, type QuickChanges } from "../lib/booth/quickSettings";
 import { MAX_SHOT_DELAY_MS, MAX_TEXT_CHARS, PHOTO_SLIDE_SECONDS, PRINT_SHOW_SECONDS } from "../lib/booth/settings";
-import PinDialog from "./PinDialog";
 import { useIdleTimeout } from "./useIdleTimeout";
 
-export type QuickStage = "closed" | "pin" | "panel";
+export type QuickStage = "closed" | "panel";
 
 async function persist(eventId: number | null, changes: QuickChanges): Promise<void> {
   if (eventId !== null) {
@@ -82,12 +81,10 @@ export function useQuickSettings(flow: EffectiveSettings, onApplied: () => void)
     },
     [saver, settle],
   );
-  // The PIN pad times out on its own.
   useIdleTimeout(stage === "panel", close);
-  const openPin = useCallback(() => setStage("pin"), []);
-  const unlock = useCallback(() => setStage("panel"), []);
+  const open = useCallback(() => setStage("panel"), []);
 
-  return { stage, view, failed, change, close, leave, openPin, unlock };
+  return { stage, view, failed, change, close, leave, open };
 }
 
 export type Quick = ReturnType<typeof useQuickSettings>;
@@ -155,13 +152,12 @@ export default function QuickAccess({ t, quick, onEditDesign, onExit }: AccessPr
         className="g-quick-arrow"
         aria-label={t(open ? "quickClose" : "quickOpen")}
         aria-expanded={open}
-        onClick={open ? quick.close : quick.openPin}
+        onClick={open ? quick.close : quick.open}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d={open ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"} />
         </svg>
       </button>
-      {stage === "pin" && <PinDialog t={t} onCancel={quick.close} onSuccess={quick.unlock} />}
       {open && (
         <>
           {/* Covers the waiting screen: nothing behind can start a session. */}

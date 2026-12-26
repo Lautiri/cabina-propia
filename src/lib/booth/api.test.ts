@@ -4,7 +4,7 @@ const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 import { DEFAULT_SETTINGS } from "./settings";
-import { changeOperatorPin, loadSettings, printTestPage, saveSettings, verifyOperatorPin } from "./api";
+import { loadSettings, printTestPage, saveSettings } from "./api";
 
 beforeEach(() => {
   invoke.mockReset();
@@ -33,12 +33,7 @@ describe("booth api", () => {
     expect(invoke).toHaveBeenCalledWith("save_booth_settings", { settings: DEFAULT_SETTINGS });
   });
 
-  it("pin and test-print commands use camelCase args", async () => {
-    invoke.mockResolvedValueOnce(true);
-    expect(await verifyOperatorPin("1234")).toBe(true);
-    expect(invoke).toHaveBeenCalledWith("verify_operator_pin", { pin: "1234" });
-    await changeOperatorPin("0000", "4821");
-    expect(invoke).toHaveBeenCalledWith("change_operator_pin", { current: "0000", new: "4821" });
+  it("the test-print command uses camelCase args", async () => {
     await printTestPage({ printer: "P", overscanPct: 2, offsetXPct: 0.5, offsetYPct: -0.5 });
     expect(invoke).toHaveBeenCalledWith("print_test_page", { printer: "P", overscanPct: 2, offsetXPct: 0.5, offsetYPct: -0.5 });
   });
