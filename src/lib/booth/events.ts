@@ -82,6 +82,8 @@ export interface EventRecord extends EventInput {
   driveFolderUrl: string | null;
   /** Guest screen colors derived from the assigned design. */
   theme: EventTheme | null;
+  /** Sessions, photos, prints, clips or uploads exist: it is not a new event. */
+  hasData: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -352,6 +354,8 @@ export const updateEvent = (id: number, input: EventInput) => invoke<EventRecord
 export const updateEventOverrides = (eventId: number, patch: EventOverridesPatch) =>
   invoke<EventRecord>("update_event_overrides", { eventId, patch });
 export const activateEvent = (id: number) => invoke<EventRecord>("activate_event", { id });
+/** Makes the event the active one, pausing (never finishing) the current one. */
+export const switchActiveEvent = (id: number) => invoke<EventRecord>("switch_active_event", { id });
 export const closeEvent = (id: number) =>
   invoke<EventRecord>("close_event", { id, tzOffsetMinutes: -new Date().getTimezoneOffset() });
 export const deleteEvent = (id: number) => invoke<void>("delete_event", { id });

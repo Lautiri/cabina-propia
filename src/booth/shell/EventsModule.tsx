@@ -113,7 +113,7 @@ export default function EventsModule(props: Props) {
                   {t("opOpenEvent")}
                 </button>
               )}
-              {e.status !== "active" && (
+              {e.status !== "active" && !e.hasData && (
                 <button type="button" className="ui-pill" aria-label={`${t("deleteEvent")}: ${e.name}`} onClick={() => setConfirm({ kind: "delete", target: e })}>
                   {t("deleteEvent")}
                 </button>

@@ -197,6 +197,8 @@ pub struct Event {
     pub event_type: Option<String>,
     /// Guest screen colors derived from the assigned design.
     pub theme: Option<EventTheme>,
+    /// Sessions, photos, prints, clips or uploads exist for it (a paused event is not a new one).
+    pub has_data: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -390,6 +392,7 @@ mod tests {
 
     fn event(overrides: EventOverrides, layout_id: &str) -> Event {
         Event {
+            has_data: false,
             id: 7,
             name: "Boda".into(),
             client_name: "Ana".into(),

@@ -11,6 +11,7 @@ export function makeEvent(patch: Partial<EventRecord> = {}): EventRecord {
     driveFolderId: null,
     driveFolderUrl: null,
     theme: null,
+    hasData: false,
     createdAt: "2026-01-01 00:00:00",
     updatedAt: "2026-01-01 00:00:00",
     ...patch,

@@ -90,7 +90,11 @@ pub struct EventSummary {
 }
 
 const COLS: &str = "id, name, client_name, starts_at, ends_at, layout_id, design_remote_id, design_overlay_path, overrides, \
-                    max_prints, max_sessions, hard_stop_at, status, drive_folder_id, created_at, updated_at, drive_folder_url, event_type, theme";
+                    max_prints, max_sessions, hard_stop_at, status, drive_folder_id, created_at, updated_at, drive_folder_url, event_type, theme, \
+                    (EXISTS(SELECT 1 FROM sessions WHERE event_id = events.id) OR EXISTS(SELECT 1 FROM captures WHERE event_id = events.id) \
+                     OR EXISTS(SELECT 1 FROM compositions WHERE event_id = events.id) OR EXISTS(SELECT 1 FROM print_jobs WHERE event_id = events.id) \
+                     OR EXISTS(SELECT 1 FROM media_jobs WHERE event_id = events.id) OR EXISTS(SELECT 1 FROM media WHERE event_id = events.id) \
+                     OR EXISTS(SELECT 1 FROM uploads WHERE event_id = events.id)) AS has_data";
 
 fn event_from_row(r: &Row<'_>) -> rusqlite::Result<Event> {
     let overrides: String = r.get(8)?;
@@ -111,6 +115,7 @@ fn event_from_row(r: &Row<'_>) -> rusqlite::Result<Event> {
         drive_folder_id: r.get(13)?,
         created_at: r.get(14)?,
         updated_at: r.get(15)?,
+        has_data: r.get(19)?,
         drive_folder_url: r.get(16)?,
         event_type: r.get(17)?,
         theme: r.get::<_, Option<String>>(18)?.and_then(|t| serde_json::from_str::<EventTheme>(&t).ok()).filter(|t| t.validate().is_ok()),
@@ -121,6 +126,15 @@ fn get_event(conn: &Connection, id: i64) -> Result<Event, EventError> {
     conn.query_row(&format!("SELECT {COLS} FROM events WHERE id = ?1"), [id], event_from_row)
         .optional()?
         .ok_or(EventError::NotFound(id))
+}
+
+/// Ends the sessions of an event that can no longer finish them.
+fn abandon_sessions(conn: &Connection, event_id: i64, now: i64) -> Result<(), EventError> {
+    conn.execute(
+        "UPDATE sessions SET ended_at=?2, outcome='abandoned', updated_at=datetime('now') WHERE event_id=?1 AND ended_at IS NULL",
+        params![event_id, now],
+    )?;
+    Ok(())
 }
 
 fn active_event(conn: &Connection) -> Result<Option<Event>, EventError> {
@@ -306,6 +320,28 @@ impl EventService {
         get_event(&conn, id)
     }
 
+    /// Makes `id` the active event, pausing the current one (back to draft, data intact) instead of finishing it.
+    /// Sessions left open on the paused event are abandoned. Queued prints and uploads carry their own event id.
+    pub fn switch_active(&self, id: i64) -> Result<Event, EventError> {
+        let now = self.clock.now_ms();
+        let conn = self.db.conn();
+        let target = get_event(&conn, id)?;
+        match target.status {
+            EventStatus::Active => return Ok(target),
+            EventStatus::Closed => return Err(EventError::InvalidStatus { id, status: "closed", action: "be activated" }),
+            EventStatus::Draft => {}
+        }
+        let tx = conn.unchecked_transaction()?;
+        if let Some(previous) = active_event(&tx)? {
+            abandon_sessions(&tx, previous.id, now)?;
+            // Pause before activating: the partial unique index allows one active row at any instant.
+            tx.execute("UPDATE events SET status='draft', updated_at=datetime('now') WHERE id=?1", [previous.id])?;
+        }
+        tx.execute("UPDATE events SET status='active', updated_at=datetime('now') WHERE id=?1", [id])?;
+        tx.commit()?;
+        get_event(&conn, id)
+    }
+
     /// Active -> closed: ends dangling sessions and stores a summary row with the final numbers.
     pub fn close(&self, id: i64, tz_offset_minutes: i32) -> Result<Event, EventError> {
         let roll = self.paper_roll_size();
@@ -316,10 +352,7 @@ impl EventService {
             return Err(EventError::InvalidStatus { id, status: ev.status.as_str(), action: "be closed" });
         }
         let tx = conn.unchecked_transaction()?;
-        tx.execute(
-            "UPDATE sessions SET ended_at=?2, outcome='abandoned', updated_at=datetime('now') WHERE event_id=?1 AND ended_at IS NULL",
-            params![id, now],
-        )?;
+        abandon_sessions(&tx, id, now)?;
         let final_stats = stats::compute(&tx, Scope::Event(id), tz_offset_minutes, roll)?;
         tx.execute(
             "INSERT INTO event_summaries (event_id, closed_at, stats) VALUES (?1, ?2, ?3)
@@ -347,13 +380,7 @@ impl EventService {
         if ev.status == EventStatus::Active {
             return Err(EventError::InvalidStatus { id, status: "active", action: "be deleted" });
         }
-        let rows: i64 = conn.query_row(
-            "SELECT (SELECT COUNT(*) FROM captures WHERE event_id = ?1) + (SELECT COUNT(*) FROM compositions WHERE event_id = ?1)
-                  + (SELECT COUNT(*) FROM print_jobs WHERE event_id = ?1) + (SELECT COUNT(*) FROM sessions WHERE event_id = ?1)",
-            [id],
-            |r| r.get(0),
-        )?;
-        if rows > 0 {
+        if ev.has_data {
             return Err(EventError::HasData(id));
         }
         conn.execute("DELETE FROM events WHERE id = ?1", [id])?;
@@ -548,6 +575,83 @@ mod tests {
 
     fn print_job(db: &Db, event: i64, state: &str, copies: u32) {
         db.conn().execute("INSERT INTO print_jobs (event_id, printer, state, copies) VALUES (?1, 'P', ?2, ?3)", params![event, state, copies]).unwrap();
+    }
+
+    #[test]
+    fn switching_pauses_the_previous_event_without_finishing_it() {
+        let f = fx();
+        let a = f.svc.create(&input("A")).unwrap();
+        let b = f.svc.create(&input("B")).unwrap();
+        f.svc.activate(a.id).unwrap();
+        let open = f.svc.start_session().unwrap();
+        print_job(&f.db, a.id, "queued", 2);
+
+        let now = f.svc.switch_active(b.id).unwrap();
+        assert_eq!((now.id, now.status), (b.id, EventStatus::Active));
+        let paused = f.svc.get(a.id).unwrap();
+        assert_eq!(paused.status, EventStatus::Draft);
+        assert!(paused.has_data, "a paused event does not look new");
+        assert!(!now.has_data);
+        assert_eq!(f.svc.summary(a.id).unwrap(), None, "no final summary: it is not closed");
+        let (ended, outcome): (Option<i64>, String) =
+            f.db.conn().query_row("SELECT ended_at, outcome FROM sessions WHERE id=?1", [open.id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((ended, outcome.as_str()), (Some(1_000_000), "abandoned"));
+        let queued: (i64, String) = f.db.conn().query_row("SELECT event_id, state FROM print_jobs", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(queued, (a.id, "queued".to_string()), "queued prints stay with their event");
+    }
+
+    #[test]
+    fn switching_back_keeps_the_numbers_and_the_event_can_still_be_closed() {
+        let f = fx();
+        let a = f.svc.create(&input("A")).unwrap();
+        let b = f.svc.create(&input("B")).unwrap();
+        f.svc.switch_active(a.id).unwrap();
+        let s = f.svc.start_session().unwrap();
+        f.svc.finish_session(s.id, &finish(SessionOutcome::Completed)).unwrap();
+        f.svc.switch_active(b.id).unwrap();
+        assert_eq!(f.svc.event_stats(a.id, 0).unwrap().sessions_total, 1);
+        f.svc.switch_active(a.id).unwrap();
+        assert_eq!(f.svc.active_id(), Some(a.id));
+        assert_eq!(f.svc.event_stats(a.id, 0).unwrap().sessions_completed, 1);
+        assert_eq!(f.svc.close(a.id, 0).unwrap().status, EventStatus::Closed);
+    }
+
+    #[test]
+    fn switching_to_the_active_event_changes_nothing() {
+        let f = fx();
+        let a = f.svc.create(&input("A")).unwrap();
+        f.svc.activate(a.id).unwrap();
+        let open = f.svc.start_session().unwrap();
+        assert_eq!(f.svc.switch_active(a.id).unwrap().status, EventStatus::Active);
+        let ended: Option<i64> = f.db.conn().query_row("SELECT ended_at FROM sessions WHERE id=?1", [open.id], |r| r.get(0)).unwrap();
+        assert_eq!(ended, None, "the running session goes on");
+    }
+
+    #[test]
+    fn a_closed_or_missing_target_leaves_the_active_event_alone() {
+        let f = fx();
+        let a = f.svc.create(&input("A")).unwrap();
+        let b = f.svc.create(&input("B")).unwrap();
+        f.svc.activate(a.id).unwrap();
+        f.svc.close(a.id, 0).unwrap();
+        f.svc.activate(b.id).unwrap();
+        assert!(matches!(f.svc.switch_active(a.id), Err(EventError::InvalidStatus { .. })));
+        assert!(matches!(f.svc.switch_active(999), Err(EventError::NotFound(999))));
+        assert_eq!(f.svc.active_id(), Some(b.id));
+    }
+
+    #[test]
+    fn a_paused_event_with_data_cannot_be_deleted_and_keeps_its_design_protected() {
+        let f = fx();
+        let a = f.svc.create(&input("A")).unwrap();
+        let b = f.svc.create(&input("B")).unwrap();
+        f.svc.set_design(a.id, Some("d1"), None).unwrap();
+        f.svc.activate(a.id).unwrap();
+        // A clip alone is data too.
+        f.db.conn().execute("INSERT INTO media (event_id, kind, path, created_at) VALUES (?1, 'video', 'v.mp4', 0)", [a.id]).unwrap();
+        f.svc.switch_active(b.id).unwrap();
+        assert!(matches!(f.svc.delete(a.id), Err(EventError::HasData(_))));
+        assert_eq!(f.svc.protected_design_ids().unwrap(), ["d1"]);
     }
 
     #[test]

@@ -255,6 +255,10 @@
   background: var(--yellow);
   color: var(--ink);
 }
+.sh-badge.paused {
+  border: 2px solid var(--ink);
+  color: var(--ink);
+}
 .sh-badge.open {
   background: var(--ink);
   color: var(--paper);

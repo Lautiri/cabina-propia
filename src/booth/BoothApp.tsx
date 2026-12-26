@@ -25,7 +25,7 @@ import MirrorGuest from "../mirror/MirrorGuest";
 import TriggerDiagnostics from "./TriggerDiagnostics";
 import PinDialog from "./PinDialog";
 import ManualConsole from "./manual/ManualConsole";
-import EditorRoute from "./shell/EditorRoute";
+import { DesignEditor } from "./editor/DesignEditor";
 import OperatorShell, { type ShellRoute } from "./shell/OperatorShell";
 import GuestBooth from "./GuestBooth";
 import { useBooth } from "./useBooth";
@@ -238,7 +238,7 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
     return <TriggerDiagnostics t={tOperator} settings={settings} deviceId={deviceId} onClose={backToOperator} />;
   }
   if (view === "editor" && editing) {
-    return <EditorRoute t={tOperator} event={editing} onClose={backToOperator} />;
+    return <DesignEditor t={tOperator} event={editing} onClose={backToOperator} onSaved={onRefresh} />;
   }
 
   const blocked = gate ? t(limitMessageKey(gate)) : null;
@@ -252,6 +252,8 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
     const event = await listEvents().then((all) => all.find((e) => e.id === flow.eventId), () => undefined);
     if (!event) return toPanel();
     send({ type: "reset" });
+    // Closing the editor lands on the design module of this event.
+    setRoute({ screen: "panel", eventId: event.id, module: "design" });
     setEditing(event);
     setView("editor");
   };

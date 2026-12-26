@@ -19,7 +19,7 @@ import Sidebar from "./Sidebar";
 interface Props extends OperatorShellProps {
   eventId: number;
   module: ModuleId;
-  onChoose: (event: EventRecord, events: EventRecord[]) => void;
+  onChoose: (event: EventRecord) => void;
 }
 
 /** The event panel: menu on the left, one module at a time. */
@@ -141,7 +141,7 @@ export default function Panel(props: Props) {
             onRefresh();
             toEvents();
           }}
-          onOpenEvent={(e) => guard(() => props.onChoose(e, events ?? []))}
+          onOpenEvent={(e) => guard(() => props.onChoose(e))}
           onStats={() => go("stats")}
         />
       );
