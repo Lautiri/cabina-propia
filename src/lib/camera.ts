@@ -50,7 +50,8 @@ export interface PreviewOptions {
 /**
  * Starts the native preview. Frames arrive as raw JPEG bytes over a Tauri
  * channel; each one is acked after `onFrame` settles so the backend can drop
- * frames when the UI is slow. Resolves to a function that stops the preview.
+ * frames when the UI is slow. Resolves to a function that stops this preview
+ * and never one that replaced it.
  */
 export async function startPreview(
   options: PreviewOptions,
@@ -69,10 +70,10 @@ export async function startPreview(
       if (active) await invoke("preview_ack");
     })();
   };
-  await invoke("start_preview", { ...options, onFrame: channel });
+  const previewId = await invoke<number>("start_preview", { ...options, onFrame: channel });
   return async () => {
     active = false;
-    await invoke("stop_preview");
+    await invoke("stop_preview", { previewId });
   };
 }
 

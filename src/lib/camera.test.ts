@@ -99,12 +99,13 @@ describe("startPreview", () => {
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("preview_ack"));
   });
 
-  it("returns a stop function that stops the backend and ignores late frames", async () => {
+  it("returns a stop function that stops its own preview and ignores late frames", async () => {
     const onFrame = vi.fn(async () => {});
+    invoke.mockResolvedValueOnce(7);
     const stop = await startPreview({ deviceId: "0" }, onFrame);
     const channel = invoke.mock.calls[0][1].onFrame as InstanceType<typeof FakeChannel>;
     await stop();
-    expect(invoke).toHaveBeenCalledWith("stop_preview");
+    expect(invoke).toHaveBeenCalledWith("stop_preview", { previewId: 7 });
     channel.onmessage!(new ArrayBuffer(1));
     expect(onFrame).not.toHaveBeenCalled();
   });

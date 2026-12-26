@@ -67,6 +67,7 @@ enum Command {
 }
 
 struct PreviewHandle {
+    id: u64,
     commands: Sender<Command>,
     join: JoinHandle<()>,
     in_flight: Arc<AtomicUsize>,
@@ -82,12 +83,16 @@ pub struct CaptureService {
     db: Db,
     dir: PathBuf,
     preview: Mutex<Option<PreviewHandle>>,
+    /// Held while the preview changes: opening takes about a second, and two overlapping changes would leave
+    /// one camera running unowned or stop the wrong one.
+    changing: Mutex<()>,
+    preview_ids: AtomicU64,
     seq: AtomicU64,
 }
 
 impl CaptureService {
     pub fn new(factory: CameraFactory, db: Db, captures_dir: PathBuf) -> Self {
-        Self { tap: TapSlot::default(), session_tap: TapSlot::default(), recorder: RecorderSlot::default(), factory, db, dir: captures_dir, preview: Mutex::new(None), seq: AtomicU64::new(0) }
+        Self { tap: TapSlot::default(), session_tap: TapSlot::default(), recorder: RecorderSlot::default(), factory, db, dir: captures_dir, preview: Mutex::new(None), changing: Mutex::new(()), preview_ids: AtomicU64::new(1), seq: AtomicU64::new(0) }
     }
 
     pub fn list_cameras(&self) -> CaptureResult<Vec<DeviceInfo>> {
@@ -98,9 +103,11 @@ impl CaptureService {
             .map_err(|_| CaptureError::Camera("camera enumeration panicked".into()))?
     }
 
-    /// Starts (or restarts) the preview. Returns once the camera is open.
-    pub fn start_preview(&self, options: PreviewOptions, sink: Arc<dyn PreviewSink>) -> CaptureResult<()> {
-        self.stop_preview();
+    /// Starts (or restarts) the preview. Returns once the camera is open, with the id that stops this preview
+    /// and no other.
+    pub fn start_preview(&self, options: PreviewOptions, sink: Arc<dyn PreviewSink>) -> CaptureResult<u64> {
+        let _changing = self.changing.lock().unwrap_or_else(|p| p.into_inner());
+        self.stop_current(|_| true);
         let (commands, command_rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::channel();
         let in_flight = Arc::new(AtomicUsize::new(0));
@@ -121,9 +128,10 @@ impl CaptureService {
             .spawn(move || worker.run(ready_tx))?;
         match ready_rx.recv() {
             Ok(Ok(())) => {
+                let id = self.preview_ids.fetch_add(1, Ordering::SeqCst);
                 *self.preview.lock().unwrap_or_else(|p| p.into_inner()) =
-                    Some(PreviewHandle { commands, join, in_flight, finished });
-                Ok(())
+                    Some(PreviewHandle { id, commands, join, in_flight, finished });
+                Ok(id)
             }
             Ok(Err(e)) => {
                 let _ = join.join();
@@ -137,7 +145,19 @@ impl CaptureService {
     }
 
     pub fn stop_preview(&self) {
-        let handle = self.preview.lock().unwrap_or_else(|p| p.into_inner()).take();
+        let _changing = self.changing.lock().unwrap_or_else(|p| p.into_inner());
+        self.stop_current(|_| true);
+    }
+
+    /// Stops the preview only while it is still the one `id` started; a screen that is gone must not take the
+    /// camera from the one that replaced it.
+    pub fn stop_preview_if(&self, id: u64) {
+        let _changing = self.changing.lock().unwrap_or_else(|p| p.into_inner());
+        self.stop_current(|current| current == id);
+    }
+
+    fn stop_current(&self, matches: impl Fn(u64) -> bool) {
+        let handle = self.preview.lock().unwrap_or_else(|p| p.into_inner()).take_if(|h| matches(h.id));
         if let Some(h) = handle {
             let _ = h.commands.send(Command::Stop);
             let _ = h.join.join();

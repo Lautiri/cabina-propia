@@ -147,6 +147,59 @@ fn starting_preview_twice_replaces_the_first() {
     assert_eq!(st.closes.load(Ordering::SeqCst), 2);
 }
 
+/// A real camera takes about a second to open; the fake one is instant and hides ordering bugs.
+struct SlowCamera(FakeCamera);
+
+impl CameraSource for SlowCamera {
+    fn list_devices(&self) -> CaptureResult<Vec<DeviceInfo>> {
+        self.0.list_devices()
+    }
+    fn open(&mut self, id: &str, resolution: Resolution, fps: u32) -> CaptureResult<()> {
+        std::thread::sleep(Duration::from_millis(80));
+        self.0.open(id, resolution, fps)
+    }
+    fn next_frame(&mut self) -> CaptureResult<Frame> {
+        self.0.next_frame()
+    }
+    fn capture_still(&mut self) -> CaptureResult<Frame> {
+        self.0.capture_still()
+    }
+    fn close(&mut self) {
+        self.0.close();
+    }
+}
+
+#[test]
+fn a_screen_that_reopens_the_preview_while_it_is_opening_keeps_it() {
+    let state = FakeState::new(Resolution { width: 64, height: 64 });
+    let st = state.clone();
+    let factory: CameraFactory = Arc::new(move || Box::new(SlowCamera(FakeCamera::new(st.clone()))));
+    let dir = tempfile::tempdir().unwrap();
+    let svc = Arc::new(CaptureService::new(factory, Db::open_in_memory().unwrap(), dir.path().to_path_buf()));
+
+    let start = |sink: Arc<CollectSink>| {
+        let svc = svc.clone();
+        std::thread::spawn(move || svc.start_preview(opts(false), sink).unwrap())
+    };
+    let first = start(Arc::new(CollectSink::default()));
+    std::thread::sleep(Duration::from_millis(20));
+    let sink = Arc::new(CollectSink::default());
+    let second = start(sink.clone());
+    // The first screen is gone, so it stops its own preview as soon as it learns that it opened.
+    let old = first.join().unwrap();
+    svc.stop_preview_if(old);
+    let current = second.join().unwrap();
+    svc.stop_preview_if(old);
+
+    assert_ne!(old, current);
+    assert!(svc.is_previewing());
+    assert!(wait_for(|| sink.count() >= 2, 2000), "the current screen gets frames");
+    assert_eq!(state.opens.load(Ordering::SeqCst) - state.closes.load(Ordering::SeqCst), 1, "one camera stays open");
+    svc.stop_preview_if(current);
+    assert!(!svc.is_previewing());
+    assert_eq!(state.opens.load(Ordering::SeqCst), state.closes.load(Ordering::SeqCst));
+}
+
 #[test]
 fn start_preview_reports_open_failure() {
     let (svc, st, ..) = setup((64, 64));

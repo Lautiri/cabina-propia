@@ -43,7 +43,7 @@ pub async fn start_preview(
     fps: Option<u32>,
     mirror: Option<bool>,
     on_frame: Channel<InvokeResponseBody>,
-) -> Result<(), CommandError> {
+) -> Result<u64, CommandError> {
     let options = resolve_preview_options(&state.db, StartPreviewArgs { device_id, width, height, fps, mirror })?;
     let sink: Arc<dyn PreviewSink> = Arc::new(ChannelSink(on_frame));
     blocking(state.capture.clone(), move |s| s.start_preview(options, sink)).await
@@ -55,10 +55,11 @@ pub fn preview_ack(state: State<'_, AppState>) {
     state.capture.ack_frame();
 }
 
+/// `preview_id` is what `start_preview` returned: a screen only ever stops its own preview.
 #[tauri::command]
-pub async fn stop_preview(state: State<'_, AppState>) -> Result<(), CommandError> {
-    blocking(state.capture.clone(), |s| {
-        s.stop_preview();
+pub async fn stop_preview(state: State<'_, AppState>, preview_id: u64) -> Result<(), CommandError> {
+    blocking(state.capture.clone(), move |s| {
+        s.stop_preview_if(preview_id);
         Ok(())
     })
     .await
