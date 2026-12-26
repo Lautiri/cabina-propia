@@ -29,12 +29,15 @@ export function useQuickSettings(flow: EffectiveSettings, onApplied: () => void)
   const [failed, setFailed] = useState(false);
   const live = useRef({ eventId: flow.eventId, onApplied, stage, failed });
   live.current = { eventId: flow.eventId, onApplied, stage, failed };
+  // Whether the settings were reloaded since the last save.
+  const reloaded = useRef(false);
 
   const [saver] = useState(() =>
     createQuickSaver((changes) => persist(live.current.eventId, changes), {
       onSaved: () => {
         live.current.failed = false;
         setFailed(false);
+        reloaded.current = false;
         live.current.onApplied();
       },
       onError: (e) => {
@@ -47,8 +50,14 @@ export function useQuickSettings(flow: EffectiveSettings, onApplied: () => void)
   useEffect(() => () => void saver.flush(), [saver]);
   // Fresh settings replace the optimistic values once the panel is closed.
   useEffect(() => {
+    reloaded.current = true;
     if (live.current.stage === "closed") setPatch({});
   }, [flow]);
+  /** After closing: drops the optimistic values unless the reload that replaces them is still on its way. */
+  const settle = useCallback(() => {
+    // An unsaved value must not stay on the guest screen either.
+    if (live.current.failed || reloaded.current) setPatch({});
+  }, []);
 
   const view = useMemo(() => ({ ...flow, ...patch }), [flow, patch]);
   const change = useCallback(
@@ -60,20 +69,18 @@ export function useQuickSettings(flow: EffectiveSettings, onApplied: () => void)
   );
   const close = useCallback(() => {
     setStage("closed");
-    void saver.flush().then(() => {
-      // An unsaved value must not stay on the guest screen.
-      if (live.current.failed) setPatch({});
-    });
-  }, [saver]);
+    void saver.flush().then(settle);
+  }, [saver, settle]);
   /** Leaves to another screen once the pending changes are stored. */
   const leave = useCallback(
     (to: () => void) => {
       void saver.flush().then(() => {
         setStage("closed");
+        settle();
         to();
       });
     },
-    [saver],
+    [saver, settle],
   );
   // The PIN pad times out on its own.
   useIdleTimeout(stage === "panel", close);
