@@ -17,8 +17,8 @@ export type ScriptStep =
   | (StepBase & { kind: "text"; textKey: string; durationMs: number })
   /** Shows the pose prompt of the current shot; skipped when pose prompts are off or there are none. */
   | (StepBase & { kind: "pose"; durationMs: number })
-  /** Counts `from`..1, one number every `tickMs`; `sound` plays on each number. */
-  | (StepBase & { kind: "countdown"; from: number; tickMs: number })
+  /** Counts `from`..1 (the countdown setting when absent), one number every `tickMs`; `sound` plays on each. */
+  | (StepBase & { kind: "countdown"; from?: number; tickMs: number })
   /** Takes the photo (shutter flash). */
   | (StepBase & { kind: "capture" });
 
@@ -40,7 +40,7 @@ export const DEFAULT_SCRIPT: MirrorScript = {
   intro: [{ kind: "text", textKey: "mirrorGreeting", durationMs: 2500, sound: "chime" }],
   perShot: [
     { kind: "pose", durationMs: 2000, sound: "whoosh" },
-    { kind: "countdown", from: 3, tickMs: 1000, sound: "tick" },
+    { kind: "countdown", tickMs: 1000, sound: "tick" },
     { kind: "capture", sound: "shutter" },
   ],
   poses: ["mirrorPose1", "mirrorPose2", "mirrorPose3", "mirrorPose4"],
@@ -85,7 +85,7 @@ export function validateScript(input: unknown, isKnownKey: (key: string) => bool
           if (!intIn(s.durationMs, MIN_STEP_MS, MAX_STEP_MS)) bad(`${p}.durationMs`, `must be between ${MIN_STEP_MS} and ${MAX_STEP_MS}`);
           break;
         case "countdown":
-          if (!intIn(s.from, 1, 10)) bad(`${p}.from`, "must be between 1 and 10");
+          if (s.from !== undefined && !intIn(s.from, 1, 10)) bad(`${p}.from`, "must be between 1 and 10");
           if (!intIn(s.tickMs, 300, 3000)) bad(`${p}.tickMs`, "must be between 300 and 3000");
           break;
         case "capture":
@@ -142,10 +142,12 @@ export interface PlanStep {
 export interface PlanOptions {
   shots: number;
   posePrompts: boolean;
+  /** The effective countdown setting, for countdown steps without a `from`; 0 counts nothing. */
+  countdownSeconds?: number;
 }
 
 /** Expands the script for `shots` photos: disabled steps dropped, countdowns unrolled, poses cycled. */
-export function buildPlan(script: MirrorScript, { shots, posePrompts }: PlanOptions): PlanStep[] {
+export function buildPlan(script: MirrorScript, { shots, posePrompts, countdownSeconds = 3 }: PlanOptions): PlanStep[] {
   const plan: PlanStep[] = [];
   const emit = (steps: ScriptStep[], shot: number) => {
     for (const s of steps) {
@@ -161,7 +163,7 @@ export function buildPlan(script: MirrorScript, { shots, posePrompts }: PlanOpti
           break;
         }
         case "countdown":
-          for (let n = s.from; n >= 1; n--) plan.push({ kind: "count", textKey: null, n, ms: s.tickMs, sound, shot });
+          for (let n = s.from ?? countdownSeconds; n >= 1; n--) plan.push({ kind: "count", textKey: null, n, ms: s.tickMs, sound, shot });
           break;
         case "capture":
           plan.push({ kind: "capture", textKey: null, n: null, ms: 0, sound, shot });

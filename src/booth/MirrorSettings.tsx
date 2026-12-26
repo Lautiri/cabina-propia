@@ -31,14 +31,14 @@ const SOURCE_LABEL: Record<TriggerKind, "triggerKeyboard" | "triggerSerial" | "t
   presence: "triggerPresence",
 };
 
-const describeStep = (s: ScriptStep): string => {
+const describeStep = (s: ScriptStep, t: TFunction): string => {
   switch (s.kind) {
     case "text":
       return `${s.textKey} (${s.durationMs} ms)`;
     case "pose":
       return `pose (${s.durationMs} ms)`;
     case "countdown":
-      return `countdown ${s.from}..1 (${s.tickMs} ms)`;
+      return `countdown ${s.from ?? t("scriptCountdownSetting")}..1 (${s.tickMs} ms)`;
     case "capture":
       return "capture";
   }
@@ -177,7 +177,7 @@ export default function MirrorSettingsSection({ t, value, onChange, errors, onOp
             <li key={`${part}-${i}`}>
               <label className="check">
                 <input type="checkbox" checked={s.enabled !== false} onChange={(e) => toggleStep(part, i, e.target.checked)} />
-                {part === "intro" ? "intro" : "shot"}: {describeStep(s)}
+                {part === "intro" ? "intro" : "shot"}: {describeStep(s, t)}
               </label>
             </li>
           )),

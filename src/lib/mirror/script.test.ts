@@ -59,6 +59,27 @@ describe("validateScript", () => {
   });
 });
 
+describe("countdown length", () => {
+  const counts = (script: MirrorScript, countdownSeconds: number) =>
+    buildPlan(script, { shots: 1, posePrompts: false, countdownSeconds })
+      .filter((s) => s.kind === "count")
+      .map((s) => s.n);
+
+  it("follows the countdown setting when the step has no from, as in the default script", () => {
+    expect(validateScript(DEFAULT_SCRIPT, known)).toEqual([]);
+    expect(counts(DEFAULT_SCRIPT, 5)).toEqual([5, 4, 3, 2, 1]);
+  });
+
+  it("keeps an explicit from", () => {
+    expect(counts(withShot([{ kind: "countdown", from: 2, tickMs: 500 }]), 5)).toEqual([2, 1]);
+  });
+
+  it("counts nothing for a setting of 0 and still takes the photo", () => {
+    const plan = buildPlan(DEFAULT_SCRIPT, { shots: 1, posePrompts: false, countdownSeconds: 0 });
+    expect(plan.map((s) => s.kind)).toEqual(["text", "capture"]);
+  });
+});
+
 describe("parseScriptJson", () => {
   it("parses a valid script", () => {
     const r = parseScriptJson(JSON.stringify(DEFAULT_SCRIPT), known);
@@ -113,6 +134,31 @@ describe("buildPlan", () => {
       { kind: "count", textKey: null, n: 1, ms: 700, sound: "tick", shot: 0 },
       { kind: "capture", textKey: null, n: null, ms: 0, sound: "shutter", shot: 0 },
     ]);
+  });
+});
+
+describe("a stored copy of the old default script", () => {
+  // As the database returns it: keys reordered, and a step toggled off and on again.
+  const old = {
+    poses: DEFAULT_SCRIPT.poses,
+    version: 1,
+    intro: [{ durationMs: 2500, sound: "chime", textKey: "mirrorGreeting", kind: "text", enabled: true }],
+    perShot: [
+      { durationMs: 2000, kind: "pose", sound: "whoosh" },
+      { tickMs: 1000, from: 3, kind: "countdown", sound: "tick" },
+      { kind: "capture", sound: "shutter" },
+    ],
+  };
+
+  it("follows the countdown setting like the current default", async () => {
+    const { resolveScript } = await import("./api");
+    expect(resolveScript(old)).toBe(DEFAULT_SCRIPT);
+  });
+
+  it("is left alone once the operator changed anything", async () => {
+    const { resolveScript } = await import("./api");
+    const edited = { ...old, poses: ["mirrorPose1"] };
+    expect(resolveScript(edited)).toBe(edited);
   });
 });
 

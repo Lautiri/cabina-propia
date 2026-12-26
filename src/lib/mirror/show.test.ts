@@ -45,6 +45,19 @@ describe("mirror print show", () => {
   });
 });
 
+describe("mirror countdown setting", () => {
+  const counted = (countdownSeconds: number) => buildMirrorConfig({ ...input, countdownSeconds }).plan.filter((s) => s.kind === "count").length;
+
+  it("drives the countdown of the default script", () => {
+    expect(counted(7)).toBe(7);
+  });
+
+  it("applies a change made between sessions to the next one", () => {
+    const [waiting] = step(initialMirrorState(config), { type: "configChanged", config: buildMirrorConfig({ ...input, countdownSeconds: 1 }) });
+    expect(waiting.config.plan.filter((s) => s.kind === "count")).toHaveLength(1);
+  });
+});
+
 describe("mirror session video", () => {
   it("starts once with the first countdown and finishes after the last shot", () => {
     const [, fx] = drive("composing");

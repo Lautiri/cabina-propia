@@ -48,6 +48,7 @@ export interface MirrorConfigInput {
   shotsPerSession: number;
   slots: number;
   posePrompts: boolean;
+  countdownSeconds?: number;
   cooldownSeconds: number;
   print: boolean;
   copies: number;
@@ -60,7 +61,7 @@ export interface MirrorConfigInput {
 export function buildMirrorConfig(i: MirrorConfigInput): MirrorConfig {
   const shots = Math.max(i.shotsPerSession, i.slots);
   return {
-    plan: buildPlan(i.script, { shots, posePrompts: i.posePrompts }),
+    plan: buildPlan(i.script, { shots, posePrompts: i.posePrompts, countdownSeconds: i.countdownSeconds }),
     shots,
     slots: i.slots,
     revealMs: REVEAL_MS,
