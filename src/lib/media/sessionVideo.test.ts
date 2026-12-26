@@ -62,6 +62,30 @@ describe("session video recorder", () => {
     expect(report.ready).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a finished take that is still encoding when the next guest starts", async () => {
+    let encoded!: (clip: typeof CLIP) => void;
+    const { video, deps, report } = setup({ waitClip: () => new Promise((r) => (encoded = r)) });
+    video.start(1);
+    video.finish();
+    await tick();
+    video.start(3);
+    await tick();
+    expect(deps.cancelJob).not.toHaveBeenCalled();
+    encoded(CLIP);
+    await tick();
+    expect(report.ready).toHaveBeenCalledWith(1, CLIP);
+  });
+
+  it("drops a finished take on a retake of the same session", async () => {
+    const { video, deps } = setup({ waitClip: () => new Promise(() => undefined) });
+    video.start(1);
+    video.finish();
+    await tick();
+    video.start(1);
+    await tick();
+    expect(deps.cancelJob).toHaveBeenCalledWith(3);
+  });
+
   it("swallows and logs an unavailable recorder", async () => {
     const { video, report, log, deps } = setup({ start: async () => Promise.reject(new Error("no ffmpeg")) });
     video.start(1);

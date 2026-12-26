@@ -57,7 +57,8 @@ export function createSessionVideoRecorder(
 
   return {
     start(session: number) {
-      cancel();
+      // A finished take of another guest keeps encoding; only an unfinished one or a retake replaces it.
+      if (take && (!take.finishing || take.session === session)) drop(take);
       const t: Take = { session, finishing: false, dropped: false, jobId: null, recording: Promise.resolve(null) };
       t.recording = deps.start().then(
         ({ recordingId }) => {
