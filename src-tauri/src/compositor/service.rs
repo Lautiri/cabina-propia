@@ -1,6 +1,7 @@
 //! Orchestration: resolve captures, run the CPU-heavy compose, persist files and the DB row.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -8,7 +9,9 @@ use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
 use super::layout::{load_layouts, LayoutError};
-use super::render::{compose, ComposeError, ComposeOptions, Photo, TextItem};
+use super::render::{compose, encode, ComposeError, ComposeOptions, Photo, TextItem};
+use super::template::TemplateDoc;
+use super::template_store::{TemplateError, TemplateStore};
 use crate::db::{Db, DbError};
 
 #[derive(Debug, thiserror::Error)]
@@ -27,6 +30,8 @@ pub enum CompositionError {
     Io { path: String, source: std::io::Error },
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Template(#[from] TemplateError),
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -63,6 +68,7 @@ pub struct CompositionService {
     db: Db,
     out_dir: PathBuf,
     layouts_dir: Option<PathBuf>,
+    templates: Option<Arc<TemplateStore>>,
 }
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -140,7 +146,46 @@ fn insert_row(
 
 impl CompositionService {
     pub fn new(db: Db, out_dir: PathBuf, layouts_dir: Option<PathBuf>) -> Self {
-        Self { db, out_dir, layouts_dir }
+        Self { db, out_dir, layouts_dir, templates: None }
+    }
+
+    /// Events with a saved template print with it instead of their layout.
+    pub fn with_templates(mut self, templates: Arc<TemplateStore>) -> Self {
+        self.templates = Some(templates);
+        self
+    }
+
+    /// Photos one strip of the event needs: its saved template's, else the layout's.
+    pub fn photo_count(&self, event_id: Option<i64>, layout_id: &str) -> Result<usize, CompositionError> {
+        match self.template_photo_count(event_id)? {
+            Some(n) => Ok(n),
+            None => self.layout_photo_count(layout_id),
+        }
+    }
+
+    /// `None` without a saved template.
+    pub fn template_photo_count(&self, event_id: Option<i64>) -> Result<Option<usize>, CompositionError> {
+        Ok(self.saved_template(event_id)?.map(|(_, doc, _)| doc.photo_count() as usize))
+    }
+
+    fn saved_template(&self, event_id: Option<i64>) -> Result<Option<(&TemplateStore, TemplateDoc, i64)>, CompositionError> {
+        let (Some(store), Some(id)) = (self.templates.as_deref(), event_id) else { return Ok(None) };
+        Ok(store.saved(id)?.map(|doc| (store, doc, id)))
+    }
+
+    fn decode_captures(&self, ids: &[i64]) -> Result<Vec<Photo>, CompositionError> {
+        let mut photos = Vec::with_capacity(ids.len());
+        for id in ids {
+            let path: Option<String> = self
+                .db
+                .conn()
+                .query_row("SELECT path FROM captures WHERE id = ?1", [id], |r| r.get(0))
+                .optional()
+                .map_err(DbError::from)?;
+            let path = path.ok_or(CompositionError::UnknownCapture(*id))?;
+            photos.push(Photo::decode(&read(&path)?)?);
+        }
+        Ok(photos)
     }
 
     /// Photos the layout needs (used to validate a layout change before composing).
@@ -154,26 +199,21 @@ impl CompositionService {
 
     /// Blocking: call from a worker thread, never from the UI/async threads.
     pub fn compose_strip(&self, req: &ComposeRequest) -> Result<CompositionRecord, CompositionError> {
-        let layouts = load_layouts(self.layouts_dir.as_deref())?;
-        let layout = layouts
-            .into_iter()
-            .find(|l| l.id == req.layout_id)
-            .ok_or_else(|| CompositionError::UnknownLayout(req.layout_id.clone()))?;
-
-        let mut photos = Vec::with_capacity(req.capture_ids.len());
-        for id in &req.capture_ids {
-            let path: Option<String> = self
-                .db
-                .conn()
-                .query_row("SELECT path FROM captures WHERE id = ?1", [id], |r| r.get(0))
-                .optional()
-                .map_err(DbError::from)?;
-            let path = path.ok_or(CompositionError::UnknownCapture(*id))?;
-            photos.push(Photo::decode(&read(&path)?)?);
-        }
-        let overlay = req.overlay_path.as_deref().map(read).transpose()?;
-
-        let rendered = compose(&layout, photos, overlay.as_deref(), &req.texts, &req.options)?;
+        // A saved template wins over the layout; layout text slots do not apply to it (it has its own text layers).
+        let (rendered, layout_id) = if let Some((store, doc, event_id)) = self.saved_template(req.event_id)? {
+            let photos = self.decode_captures(&req.capture_ids)?;
+            let sheet = store.render(event_id, &doc, &photos, &req.options.grading, req.overlay_path.as_deref())?;
+            (encode(&sheet)?, req.layout_id.clone())
+        } else {
+            let layouts = load_layouts(self.layouts_dir.as_deref())?;
+            let layout = layouts
+                .into_iter()
+                .find(|l| l.id == req.layout_id)
+                .ok_or_else(|| CompositionError::UnknownLayout(req.layout_id.clone()))?;
+            let photos = self.decode_captures(&req.capture_ids)?;
+            let overlay = req.overlay_path.as_deref().map(read).transpose()?;
+            (compose(&layout, photos, overlay.as_deref(), &req.texts, &req.options)?, layout.id)
+        };
 
         std::fs::create_dir_all(&self.out_dir).map_err(|e| io_err(&self.out_dir.to_string_lossy(), e))?;
         let millis = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
@@ -186,7 +226,7 @@ impl CompositionService {
         let (path_s, preview_s) = (path.to_string_lossy().into_owned(), preview_path.to_string_lossy().into_owned());
         let inserted = {
             let mut conn = self.db.conn();
-            insert_row(&mut conn, req, &layout.id, &path_s, &preview_s, (rendered.width, rendered.height))
+            insert_row(&mut conn, req, &layout_id, &path_s, &preview_s, (rendered.width, rendered.height))
         };
         let id = inserted.map_err(|e| {
             let _ = std::fs::remove_file(&path);
@@ -195,7 +235,7 @@ impl CompositionService {
         })?;
         Ok(CompositionRecord {
             id,
-            layout_id: layout.id,
+            layout_id,
             path: path_s,
             preview_path: preview_s,
             width: rendered.width,
@@ -208,6 +248,7 @@ impl CompositionService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compositor::template::default_template;
     use image::{Rgb, RgbImage};
 
     fn jpeg(w: u32, h: u32, c: [u8; 3]) -> Vec<u8> {
@@ -237,6 +278,65 @@ mod tests {
 
     fn req(ids: Vec<i64>) -> ComposeRequest {
         ComposeRequest { layout_id: "10X15-1".into(), capture_ids: ids, ..Default::default() }
+    }
+
+    fn with_templates() -> (tempfile::TempDir, Db, CompositionService, Arc<TemplateStore>) {
+        let (dir, db, svc) = setup();
+        db.conn().execute("INSERT INTO events (id, name) VALUES (1, 'e')", []).unwrap();
+        let store = Arc::new(TemplateStore::new(db.clone(), dir.path().join("assets")));
+        (dir, db.clone(), svc.with_templates(store.clone()), store)
+    }
+
+    #[test]
+    fn without_a_saved_template_the_output_is_byte_for_byte_the_layout_one() {
+        let (dir, db, svc, _store) = with_templates();
+        let colors = [[200, 30, 30], [30, 200, 30], [30, 30, 200]];
+        let ids: Vec<i64> = colors.iter().enumerate().map(|(i, c)| add_capture(&db, dir.path(), &format!("{i}.jpg"), *c)).collect();
+        let overlay = dir.path().join("o.png");
+        image::RgbaImage::from_fn(1200, 1800, |x, y| image::Rgba([(x % 255) as u8, (y % 255) as u8, 7, if y > 1400 { 180 } else { 0 }]))
+            .save(&overlay)
+            .unwrap();
+        let request = ComposeRequest {
+            overlay_path: Some(overlay.to_string_lossy().into_owned()),
+            texts: vec![TextItem { slot: "phone".into(), text: "11 5555-1234".into() }],
+            event_id: Some(1),
+            ..req(ids.clone())
+        };
+        let rec = svc.compose_strip(&request).unwrap();
+        let photos = ids
+            .iter()
+            .map(|id| Photo::decode(&std::fs::read(dir.path().join(format!("{}.jpg", ids.iter().position(|i| i == id).unwrap()))).unwrap()).unwrap())
+            .collect();
+        let layout = crate::compositor::layout::builtin_layouts().remove(0);
+        let expected = compose(&layout, photos, Some(&std::fs::read(&overlay).unwrap()), &request.texts, &request.options).unwrap();
+        assert!(std::fs::read(&rec.path).unwrap() == expected.jpeg, "print bytes changed");
+        assert!(rec.preview == expected.preview_jpeg, "preview bytes changed");
+    }
+
+    #[test]
+    fn a_saved_template_replaces_the_layout_and_sets_the_photo_count() {
+        let (dir, db, svc, store) = with_templates();
+        assert_eq!(svc.photo_count(Some(1), "10X15-7").unwrap(), 4);
+        let mut doc = default_template();
+        doc.layers.retain(|l| l.id == "background" || l.id == "photo-1");
+        store.save(1, &doc).unwrap();
+        assert_eq!(svc.photo_count(Some(1), "10X15-7").unwrap(), 1);
+        assert_eq!(svc.photo_count(None, "10X15-7").unwrap(), 4, "no event: the layout");
+        let id = add_capture(&db, dir.path(), "a.jpg", [200, 0, 0]);
+        let rec = svc.compose_strip(&ComposeRequest { event_id: Some(1), ..req(vec![id]) }).unwrap();
+        assert_eq!((rec.width, rec.height, rec.layout_id.as_str()), (1200, 1800, "10X15-1"));
+        let sheet = image::open(&rec.path).unwrap().to_rgb8();
+        for x in [300, 900] {
+            let p = sheet.get_pixel(x, 200).0;
+            assert!(p[0] > 190 && p[1] < 10, "{p:?}");
+            assert_eq!(sheet.get_pixel(x, 700).0, [255, 255, 255], "only one photo box");
+        }
+        let n: i64 = db.conn().query_row("SELECT COUNT(*) FROM compositions WHERE event_id = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+        assert!(matches!(
+            svc.compose_strip(&ComposeRequest { event_id: Some(1), ..req(vec![]) }),
+            Err(CompositionError::Template(_))
+        ));
     }
 
     #[test]

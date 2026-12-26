@@ -100,8 +100,17 @@ fn resize_rgb(src: &RgbImage, dw: u32, dh: u32) -> ComposeResult<RgbImage> {
     RgbImage::from_raw(dw, dh, raw).ok_or_else(|| img_err("bad resized buffer"))
 }
 
+/// Alpha-aware resize (colors of transparent pixels do not bleed).
+pub(crate) fn resize_rgba(src: &RgbaImage, dw: u32, dh: u32) -> ComposeResult<RgbaImage> {
+    if src.dimensions() == (dw, dh) {
+        return Ok(src.clone());
+    }
+    let raw = resize_raw(src.as_raw(), src.dimensions(), (dw, dh), PixelType::U8x4, None)?;
+    RgbaImage::from_raw(dw, dh, raw).ok_or_else(|| img_err("bad resized buffer"))
+}
+
 /// Center (or offset) cover-crop of `photo` to exactly `dw x dh`.
-fn cover(photo: &Photo, dw: u32, dh: u32) -> ComposeResult<RgbImage> {
+pub(crate) fn cover(photo: &Photo, dw: u32, dh: u32) -> ComposeResult<RgbImage> {
     let (sw, sh) = photo.image.dimensions();
     if sw == 0 || sh == 0 {
         return Err(img_err("empty photo"));
@@ -241,18 +250,29 @@ pub fn compose(
     texts: &[TextItem],
     opts: &ComposeOptions,
 ) -> ComposeResult<Rendered> {
-    let img = render(layout, &photos, overlay_png, texts, opts)?;
+    encode(&render(layout, &photos, overlay_png, texts, opts)?)
+}
+
+/// Print JPEG plus preview JPEG of an already rendered sheet.
+pub(crate) fn encode(img: &RgbImage) -> ComposeResult<Rendered> {
+    encode_sized(img, PREVIEW_MAX_EDGE)
+}
+
+/// [`encode`] with a preview of at most `preview_edge` pixels a side.
+pub(crate) fn encode_sized(img: &RgbImage, preview_edge: u32) -> ComposeResult<Rendered> {
     let (w, h) = img.dimensions();
     let longest = w.max(h);
-    let preview = if longest > PREVIEW_MAX_EDGE {
-        let pw = ((w as u64 * PREVIEW_MAX_EDGE as u64 + longest as u64 / 2) / longest as u64).max(1) as u32;
-        let ph = ((h as u64 * PREVIEW_MAX_EDGE as u64 + longest as u64 / 2) / longest as u64).max(1) as u32;
-        resize_rgb(&img, pw, ph)?
+    let resized;
+    let preview = if longest > preview_edge {
+        let pw = ((w as u64 * preview_edge as u64 + longest as u64 / 2) / longest as u64).max(1) as u32;
+        let ph = ((h as u64 * preview_edge as u64 + longest as u64 / 2) / longest as u64).max(1) as u32;
+        resized = resize_rgb(img, pw, ph)?;
+        &resized
     } else {
-        img.clone()
+        img
     };
-    let jpeg = encode_jpeg(&img, PRINT_JPEG_QUALITY)?;
-    let preview_jpeg = encode_jpeg(&preview, PREVIEW_JPEG_QUALITY)?;
+    let jpeg = encode_jpeg(img, PRINT_JPEG_QUALITY)?;
+    let preview_jpeg = encode_jpeg(preview, PREVIEW_JPEG_QUALITY)?;
     Ok(Rendered { width: w, height: h, jpeg, preview_jpeg })
 }
 

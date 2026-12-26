@@ -17,6 +17,7 @@ pub mod manual;
 pub mod media;
 pub mod print;
 pub mod settings;
+pub mod template;
 pub mod trigger;
 pub mod uploads;
 

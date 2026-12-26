@@ -74,7 +74,15 @@ pub fn shoot(d: &ShootDeps<'_>, req: &ShootRequest) -> Result<ShootResult, Shoot
             &FinishSession { outcome, error_kind: kind.map(str::to_string), shots_taken: shots, retakes: 0, printed_copies: printed },
         );
     };
-    let shots = req.shots.max(1);
+    // A saved template may need more photos than the console asked for.
+    let needed = match d.compositions.template_photo_count(session.event_id) {
+        Ok(n) => n.unwrap_or(0) as u32,
+        Err(e) => {
+            finish(SessionOutcome::Error, Some("compose"), 0, 0);
+            return Err(ShootError::Compose(e.to_string()));
+        }
+    };
+    let shots = req.shots.max(needed).max(1);
     let captures = match d.capture.capture_burst(req.device_id.as_deref(), session.event_id, shots, req.interval_ms) {
         Ok(c) => c,
         Err(e) => {
@@ -182,6 +190,16 @@ mod tests {
         assert_eq!((csrc.as_str(), csess), ("manual", Some(r.session_id)));
         let jobs: i64 = conn.query_row("SELECT COUNT(*) FROM print_jobs WHERE composition_id = ?1 AND copies = 2", [r.composition_id], |x| x.get(0)).unwrap();
         assert_eq!(jobs, 1);
+    }
+
+    #[test]
+    fn a_manual_shoot_takes_at_least_the_photos_of_the_saved_template() {
+        let mut f = fx(None);
+        let store = Arc::new(crate::compositor::template_store::TemplateStore::new(f.db.clone(), f._dir.path().join("assets")));
+        f.comps = CompositionService::new(f.db.clone(), f._dir.path().join("out"), None).with_templates(store.clone());
+        store.save(1, &crate::compositor::template::default_template()).unwrap();
+        let r = shoot(&deps(&f), &ShootRequest { layout_id: "10X15-1".into(), shots: 1, ..Default::default() }).unwrap();
+        assert_eq!(r.capture_ids.len(), 3);
     }
 
     #[test]
