@@ -263,6 +263,24 @@ fn frame_tap_sees_frames_without_opening_the_camera_again() {
     svc.stop_preview();
 }
 
+#[test]
+fn the_session_tap_observes_next_to_the_presence_tap_without_delaying_stills() {
+    let (svc, st, ..) = setup((64, 64));
+    let (presence, session) = (Arc::new(CountTap(Default::default())), Arc::new(CountTap(Default::default())));
+    svc.set_frame_tap(Some(presence.clone()));
+    svc.set_session_tap(Some(session.clone()));
+    svc.start_preview(opts(true), Arc::new(CollectSink::default())).unwrap();
+    assert!(wait_for(|| presence.0.load(Ordering::SeqCst) > 4 && session.0.load(Ordering::SeqCst) > 4, 5000));
+    assert_eq!(svc.capture_still(None, None).unwrap().width, 64);
+    assert_eq!(st.opens.load(Ordering::SeqCst), 1);
+    svc.set_session_tap(None);
+    let seen = session.0.load(Ordering::SeqCst);
+    let before = presence.0.load(Ordering::SeqCst);
+    assert!(wait_for(|| presence.0.load(Ordering::SeqCst) > before + 3, 5000));
+    assert!(session.0.load(Ordering::SeqCst) <= seen + 1);
+    svc.stop_preview();
+}
+
 // ---- clip recording -----------------------------------------------------------------------------------
 
 use crate::capture::clip::{ClipSink, ClipSpec};

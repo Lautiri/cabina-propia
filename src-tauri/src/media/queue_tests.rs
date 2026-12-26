@@ -451,6 +451,162 @@ fn the_worker_thread_drains_the_queue_and_stops_on_drop() {
     drop(worker);
 }
 
+// ---- session video ---------------------------------------------------------------------------------
+
+fn camera_frames(source: &FakeSource, n: usize) {
+    let tap = source.session_tap.lock().unwrap().clone().expect("tap installed");
+    for i in 0..n {
+        tap.on_frame(&crate::capture::fake::FakeCamera::render(64, 36, i as u8));
+        std::thread::sleep(Duration::from_millis(70));
+    }
+}
+
+fn open_session(db: &Db) -> i64 {
+    db.conn().execute("INSERT INTO sessions (event_id, started_at) VALUES (1, 1)", []).unwrap();
+    db.conn().last_insert_rowid()
+}
+
+fn tapped(f: &Fx) -> bool {
+    f.source.session_tap.lock().unwrap().is_some()
+}
+
+#[test]
+fn a_session_video_records_from_the_tap_and_is_finished_by_the_worker() {
+    let f = fx(vec![Behavior::Ok { bytes: 500 }]);
+    let session = open_session(&f.db);
+    let id = f.q.start_session_video(Some(1)).unwrap();
+    let live = f.q.get(id).unwrap();
+    assert_eq!((live.kind.as_str(), live.state, live.phase.as_deref(), live.session_id), ("session", JobState::Encoding, Some("recording"), Some(session)));
+    camera_frames(&f.source, 3);
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Idle, "nothing to do while recording");
+
+    assert_eq!(f.q.finish_session_video(id).unwrap(), id);
+    assert!(!tapped(&f));
+    assert_eq!(f.q.get(id).unwrap().state, JobState::Queued);
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Done { job_id: id });
+
+    let done = f.q.get(id).unwrap();
+    let out = &done.outputs[0];
+    assert_eq!((out.kind.as_str(), out.size, out.upload_id.is_some()), ("video", 500, true));
+    assert!(out.path.ends_with(&format!("session_{id}.mp4")) && out.duration_ms >= 100, "{out:?}");
+    assert_eq!(*f.up.session_videos.lock().unwrap(), vec![(1, Some(session), out.path.clone())]);
+    let call = &f.enc.calls()[0];
+    assert!(call.stdin);
+    assert_eq!((arg_after(&call.args, "-framerate"), arg_after(&call.args, "-threads")), ("15", "2"));
+    assert!(!call.args.iter().any(|a| a == "dshow"), "no audio");
+    assert!(!f.dir.path().join("tmp").join(format!("job_{id}")).exists());
+    assert!(matches!(f.q.finish_session_video(id), Err(MediaError::InvalidState { .. })));
+    assert!(matches!(f.q.finish_session_video(999), Err(MediaError::NotFound(999))));
+}
+
+#[test]
+fn cancelling_a_session_video_before_or_after_finish_kills_ffmpeg_and_cleans_up() {
+    for finish_first in [false, true] {
+        let f = fx(vec![Behavior::Ok { bytes: 500 }]);
+        let id = f.q.start_session_video(Some(1)).unwrap();
+        camera_frames(&f.source, 2);
+        if finish_first {
+            f.q.finish_session_video(id).unwrap();
+        }
+        assert_eq!(f.q.cancel(id).unwrap().state, JobState::Cancelled);
+        assert!(!tapped(&f));
+        assert_eq!(f.enc.kills.load(Ordering::SeqCst), 1);
+        assert!(!f.dir.path().join("tmp").join(format!("job_{id}")).exists());
+        assert_eq!(f.q.tick().unwrap(), TickOutcome::Idle);
+        assert!(f.up.calls.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_new_session_video_replaces_a_stale_one() {
+    let f = fx(vec![Behavior::Ok { bytes: 500 }]);
+    let first = f.q.start_session_video(Some(1)).unwrap();
+    let second = f.q.start_session_video(Some(1)).unwrap();
+    assert_eq!(f.q.get(first).unwrap().state, JobState::Cancelled);
+    assert_eq!(f.q.get(second).unwrap().state, JobState::Encoding);
+    assert!(tapped(&f));
+}
+
+#[test]
+fn app_exit_kills_unfinished_session_videos_and_removes_their_files() {
+    let f = fx(vec![Behavior::Ok { bytes: 500 }]);
+    let waiting = f.q.start_session_video(Some(1)).unwrap();
+    camera_frames(&f.source, 2);
+    f.q.finish_session_video(waiting).unwrap();
+    let live = f.q.start_session_video(Some(1)).unwrap();
+    camera_frames(&f.source, 2);
+    f.q.shutdown_sessions();
+    assert!(!tapped(&f));
+    assert_eq!(f.enc.kills.load(Ordering::SeqCst), 2);
+    for id in [waiting, live] {
+        assert_eq!(f.q.get(id).unwrap().state, JobState::Failed);
+        assert!(!f.dir.path().join("tmp").join(format!("job_{id}")).exists());
+    }
+}
+
+#[test]
+fn a_session_video_without_frames_fails_and_enqueue_refuses_the_kind() {
+    let f = fx(vec![Behavior::Ok { bytes: 500 }]);
+    let id = f.q.start_session_video(Some(1)).unwrap();
+    f.q.finish_session_video(id).unwrap();
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Failed { job_id: id });
+    assert!(f.q.get(id).unwrap().last_error.unwrap().contains("no frames"));
+    assert!(matches!(f.q.enqueue(&job(ClipKind::Session)), Err(MediaError::Invalid(_))));
+}
+
+#[test]
+fn a_session_video_is_refused_when_the_disk_is_nearly_full() {
+    let f = fx(vec![]);
+    *f.disk.0.lock().unwrap() = Some(1024);
+    assert!(matches!(f.q.start_session_video(Some(1)), Err(MediaError::LowDisk { .. })));
+    assert!(!tapped(&f));
+}
+
+/// Real ffmpeg. Run on demand: `cargo test -- --ignored session_video_real`.
+#[test]
+#[ignore = "needs ffmpeg on PATH"]
+fn session_video_real() {
+    use crate::media::locate::locate_system;
+    use crate::media::process::FfmpegEncoder;
+    use crate::printing::queue::SystemClock;
+
+    let exe = locate_system(None).expect("ffmpeg must be on PATH for this test").path;
+    let probe = exe.with_file_name("ffprobe");
+    let resolver: crate::media::process::FfmpegResolver = Arc::new(move || Some(exe.clone()));
+    let db = Db::open_in_memory().unwrap();
+    db.conn().execute("INSERT INTO events (name, layout_id) VALUES ('Real', 'l')", []).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let source = FakeSource::new();
+    let q = MediaQueue::new(
+        db.clone(),
+        Arc::new(FfmpegEncoder::new(resolver)),
+        source.clone(),
+        Arc::new(FakeUploader::with_db(db.clone())),
+        FakeDisk::with_free(500 * 1024 * 1024 * 1024),
+        Arc::new(FakeKiller::default()),
+        Arc::new(SystemClock),
+        MediaConfig::new(dir.path().to_path_buf()),
+    );
+    let id = q.start_session_video(Some(1)).unwrap();
+    let tap = source.session_tap.lock().unwrap().clone().unwrap();
+    for i in 0..90u32 {
+        tap.on_frame(&crate::capture::fake::FakeCamera::render(1920, 1080, i as u8));
+        std::thread::sleep(Duration::from_millis(33));
+    }
+    q.finish_session_video(id).unwrap();
+    assert_eq!(q.tick().unwrap(), TickOutcome::Done { job_id: id }, "{:?}", q.get(id).unwrap().last_error);
+    let out = q.get(id).unwrap().outputs.remove(0);
+    assert_eq!((out.width, out.height), (1280, 720));
+    let info = std::process::Command::new(probe)
+        .args(["-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,r_frame_rate:format=duration", "-of", "compact"])
+        .arg(&out.path)
+        .output()
+        .unwrap();
+    let info = String::from_utf8_lossy(&info.stdout).into_owned();
+    eprintln!("session_video_real: {} bytes, {} ms reported\n{info}", out.size, out.duration_ms);
+    assert!(info.contains("h264") && !info.contains("audio"), "{info}");
+}
+
 /// Real ffmpeg on synthetic frames. Run on demand: `cargo test -j 2 -- --ignored media_real`.
 #[test]
 #[ignore = "needs ffmpeg on PATH"]

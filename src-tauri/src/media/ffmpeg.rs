@@ -133,6 +133,14 @@ pub fn build_video_args(p: &VideoParams, output: &Path) -> Vec<String> {
     a
 }
 
+/// The session video encodes while photos are being taken, so ffmpeg is held to two threads.
+pub fn build_session_args(p: &VideoParams, output: &Path) -> Vec<String> {
+    let mut a = build_video_args(p, output);
+    let at = a.iter().position(|x| x == "-c:v").unwrap_or(a.len());
+    a.splice(at..at, ["-threads".to_string(), "2".to_string()]);
+    a
+}
+
 fn push_audio_input(a: &mut Vec<String>, device: &str, seconds: u32) {
     push_all(a, &["-f", "dshow", "-thread_queue_size", "512", "-t", &seconds.to_string(), "-i", &format!("audio={device}")]);
 }

@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::State;
 
 use super::CommandError;
 use crate::media::process::{diagnose, Diagnostics};
-use crate::media::queue::{MediaEvent, MediaJob, MediaListener, NewMediaJob};
+use crate::media::queue::{MediaEvent, MediaJob, MediaListener, MediaQueue, NewMediaJob};
 use crate::media::settings::{self, MediaSettings};
 use crate::media::{ClipKind, MediaError};
 use crate::state::AppState;
@@ -68,6 +68,45 @@ pub async fn start_media_job(state: State<'_, AppState>, args: StartMediaJobArgs
     .await
     .map_err(|e| CommandError(e.to_string()))?
     .map_err(Into::into)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionRecording {
+    pub recording_id: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionJob {
+    pub job_id: i64,
+}
+
+/// Session video commands spawn processes and join threads, so they run off the UI thread.
+async fn on_queue<T: Send + 'static>(
+    queue: Arc<MediaQueue>,
+    f: impl FnOnce(&MediaQueue) -> Result<T, MediaError> + Send + 'static,
+) -> Result<T, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || f(&queue)).await.map_err(|e| CommandError(e.to_string()))?.map_err(Into::into)
+}
+
+/// Starts recording what happens between photos for the active event's guest session.
+#[tauri::command]
+pub async fn start_session_video(state: State<'_, AppState>) -> Result<SessionRecording, CommandError> {
+    let event_id = state.events.active_id();
+    let recording_id = on_queue(state.media.clone(), move |q| q.start_session_video(event_id)).await?;
+    Ok(SessionRecording { recording_id })
+}
+
+#[tauri::command]
+pub async fn finish_session_video(state: State<'_, AppState>, recording_id: i64) -> Result<SessionJob, CommandError> {
+    let job_id = on_queue(state.media.clone(), move |q| q.finish_session_video(recording_id)).await?;
+    Ok(SessionJob { job_id })
+}
+
+#[tauri::command]
+pub async fn cancel_session_video(state: State<'_, AppState>, recording_id: i64) -> Result<(), CommandError> {
+    on_queue(state.media.clone(), move |q| q.cancel(recording_id).map(|_| ())).await
 }
 
 #[tauri::command]
