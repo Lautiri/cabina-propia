@@ -4,7 +4,8 @@
    Needs ../ui/tokens.css. */
 .mirror {
   --m-paper: var(--paper, #f5f2e9);
-  --m-coral: var(--accent, var(--th-mirror, var(--coral, #e23333)));
+  /* booth.css owns a root --accent, so the event's own accent is passed in as --brand-accent. */
+  --m-coral: var(--brand-accent, var(--th-mirror, var(--coral, #e23333)));
   --m-glow: 0 0 2.4vh color-mix(in srgb, var(--m-coral) 70%, transparent);
   position: fixed;
   inset: 0;
@@ -102,6 +103,7 @@
 .mirror-art {
   max-height: 34vh;
   max-width: 60vw;
+  background: #fff;
   transform: rotate(-4deg);
 }
 .mirror-start {
@@ -144,7 +146,8 @@
 }
 .mirror-attract .mirror-title {
   color: var(--m-paper);
-  text-shadow: var(--m-glow), 0 0 3vh rgba(0, 0, 0, 0.9);
+  text-shadow: none;
+  text-wrap: balance;
 }
 .mirror-pulse {
   animation: mirror-float 2.8s ease-in-out infinite;

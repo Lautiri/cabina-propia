@@ -26,9 +26,13 @@ export function printWarningText(warning: PrintWarning | null, t: TFunction): st
   return t(warning === "paperOut" ? "warnPaperOut" : warning === "limit" ? "warnPrintLimit" : "warnPrintOther");
 }
 
+/** Longer titles step down a size so the 80-character limit still reads whole. */
+const LONG_TITLE_CHARS = 32;
+
 /** Waiting screen: the camera (behind) in a frame of the theme color and a band with art, title and button. */
 export function IdleScreen({ state, settings, blocked, art, t, send }: ScreenProps) {
   const disabled = !state.cameraOk || Boolean(blocked);
+  const title = settings.welcomeText.trim() || t("idleHint");
   return (
     <button type="button" className="g-screen g-idle" disabled={disabled} onClick={() => send({ type: "start" })}>
       {settings.branding.title && <Sticker className="g-brand">{settings.branding.title}</Sticker>}
@@ -43,7 +47,7 @@ export function IdleScreen({ state, settings, blocked, art, t, send }: ScreenPro
               <img src={art} alt="" draggable={false} />
             </span>
           )}
-          <span className="g-idle-title">{settings.welcomeText.trim() || t("idleHint")}</span>
+          <span className={`g-idle-title${title.length > LONG_TITLE_CHARS ? " long" : ""}`}>{title}</span>
           <span className="g-cta">{settings.startText.trim() || t("startCta")}</span>
         </span>
       )}

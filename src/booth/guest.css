@@ -98,6 +98,10 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
+.g-idle-title.long {
+  font-size: clamp(28px, 4.6vmin, 72px);
+  -webkit-line-clamp: 3;
+}
 .g-cta {
   flex: none;
   max-width: 45%;
@@ -204,7 +208,7 @@
   background: var(--th-bg);
   color: var(--th-ink);
 }
-.g-rec-chip {
+.g-chip.g-rec-chip {
   left: var(--g-pad);
   background: rgba(0, 0, 0, 0.72);
   color: #fff;
@@ -213,8 +217,8 @@
   left: 50%;
   transform: translateX(-50%);
   white-space: nowrap;
-  background: var(--g-scrim);
-  color: var(--paper);
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
 }
 @media (orientation: portrait) {
   .g-cue {

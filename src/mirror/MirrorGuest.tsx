@@ -93,7 +93,7 @@ export default function MirrorGuest(props: Props) {
   const step = state.config.plan[state.stepIndex];
   const accent = flow.branding.accentColor;
   const warning = printWarningText(state.printWarning, t);
-  const style = { ...themeVars(resolveTheme(flow)), ...(accent ? { "--accent": accent } : {}) } as CSSProperties;
+  const style = { ...themeVars(resolveTheme(flow)), ...(accent ? { "--brand-accent": accent } : {}) } as CSSProperties;
   const title = flow.welcomeText.trim();
   const showing = state.phase === "thanks" && state.config.showMs !== null;
 
