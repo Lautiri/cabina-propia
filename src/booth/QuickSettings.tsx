@@ -10,6 +10,7 @@ import type { TFunction, TKey } from "../lib/booth/i18n";
 import { createQuickSaver, toEventPatch, type QuickChanges } from "../lib/booth/quickSettings";
 import { MAX_SHOT_DELAY_MS, MAX_TEXT_CHARS, PHOTO_SLIDE_SECONDS, PRINT_SHOW_SECONDS } from "../lib/booth/settings";
 import PinDialog from "./PinDialog";
+import { useIdleTimeout } from "./useIdleTimeout";
 
 export type QuickStage = "closed" | "pin" | "panel";
 
@@ -74,6 +75,8 @@ export function useQuickSettings(flow: EffectiveSettings, onApplied: () => void)
     },
     [saver],
   );
+  // The PIN pad times out on its own.
+  useIdleTimeout(stage === "panel", close);
   const openPin = useCallback(() => setStage("pin"), []);
   const unlock = useCallback(() => setStage("panel"), []);
 

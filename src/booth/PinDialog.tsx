@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { verifyOperatorPin } from "../lib/booth/api";
 import type { TFunction } from "../lib/booth/i18n";
 import { pinLockSeconds } from "../lib/booth/operator";
+import { useIdleTimeout } from "./useIdleTimeout";
 
 interface Props {
   t: TFunction;
@@ -23,6 +24,8 @@ export default function PinDialog({ t, onSuccess, onCancel }: Props) {
     const id = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(id);
   }, []);
+
+  useIdleTimeout(true, onCancel);
 
   const lockLeft = Math.max(0, Math.ceil((lockedUntil - now) / 1000));
   const locked = lockLeft > 0;
