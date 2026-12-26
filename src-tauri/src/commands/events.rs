@@ -39,10 +39,25 @@ pub fn update_event_overrides(state: State<'_, AppState>, event_id: i64, patch: 
     Ok(state.events.update_overrides(event_id, &patch)?)
 }
 
-/// Activates the event, then prefetches its design so it runs offline. A slow or failing prefetch never blocks activation.
+/// Activates a draft while no other event is active.
 #[tauri::command]
 pub async fn activate_event(state: State<'_, AppState>, id: i64) -> Result<Event, CommandError> {
     state.events.activate(id)?;
+    after_activation(&state, id).await
+}
+
+/// Activates the event, pausing whichever one is active; nothing is finished.
+#[tauri::command]
+pub async fn switch_active_event(state: State<'_, AppState>, id: i64) -> Result<Event, CommandError> {
+    state.events.switch_active(id)?;
+    // Tell the panel now instead of at the next heartbeat.
+    state.fleet.wake_now();
+    after_activation(&state, id).await
+}
+
+/// Prefetches the design so it runs offline and prepares the Drive folder. A slow or failing step never
+/// blocks the activation.
+async fn after_activation(state: &AppState, id: i64) -> Result<Event, CommandError> {
     let cancel = CancelToken::new();
     let prefetch = state.design.prefetch_for_event(id, &cancel);
     match tokio::time::timeout(PREFETCH_BUDGET, prefetch).await {

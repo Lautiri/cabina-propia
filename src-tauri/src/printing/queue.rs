@@ -701,6 +701,19 @@ mod tests {
     }
 
     #[test]
+    fn a_job_queued_before_switching_events_still_prints_for_its_own_event() {
+        let f = fixture();
+        let events = crate::events::service::EventService::new(f.db.clone(), f.clock.clone());
+        let (a, b) = (f.event(), f.event());
+        events.switch_active(a).unwrap();
+        let job = f.queue.enqueue(f.composition(Some(a)), None, 1).unwrap().job;
+        events.switch_active(b).unwrap();
+        assert_eq!(f.queue.tick().unwrap(), TickOutcome::Printed { job_id: job.id });
+        let event: i64 = f.db.conn().query_row("SELECT event_id FROM print_jobs WHERE id=?1", [job.id], |r| r.get(0)).unwrap();
+        assert_eq!(event, a);
+    }
+
+    #[test]
     fn enqueue_uses_default_printer_and_prints_in_one_tick() {
         let f = fixture();
         let comp = f.composition(None);

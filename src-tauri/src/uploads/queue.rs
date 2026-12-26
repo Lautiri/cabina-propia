@@ -1390,6 +1390,19 @@ mod tests {
     // ---- Drive folder ----------------------------------------------------------------------------
 
     #[tokio::test]
+    async fn an_upload_queued_before_switching_events_goes_to_its_own_event() {
+        let f = fx();
+        let a = f.event();
+        let b = f.event_named("Otro", false);
+        let job = f.q.enqueue(&f.strip(a, "s.jpg", bytes(600, 4))).unwrap().job;
+        f.events.switch_active(b).unwrap();
+        assert_eq!(f.q.tick().await.unwrap(), TickOutcome::Done { job_id: job.id });
+        assert!(f.events.get(a).unwrap().drive_folder_id.is_some());
+        assert_eq!(f.events.get(b).unwrap().drive_folder_id, None);
+        assert_eq!(f.api.folder_calls()[0].name, "Boda");
+    }
+
+    #[tokio::test]
     async fn ensure_folder_stores_it_on_the_event_and_is_idempotent() {
         let f = fx();
         let ev = f.event();
