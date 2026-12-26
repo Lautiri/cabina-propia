@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::capture::service::{CameraFactory, CaptureService};
 use crate::compositor::service::CompositionService;
+use crate::compositor::template_store::TemplateStore;
 use crate::db::Db;
 use crate::design_api::cache::DesignCache;
 use crate::design_api::http::HttpOptions;
@@ -29,6 +30,7 @@ pub struct AppState {
     pub db: Db,
     pub capture: Arc<CaptureService>,
     pub compositions: Arc<CompositionService>,
+    pub templates: Arc<TemplateStore>,
     pub layouts_dir: Option<PathBuf>,
     pub printing: Arc<PrintQueue>,
     pub events: Arc<EventService>,
@@ -61,7 +63,9 @@ impl AppState {
         secrets: Arc<dyn SecretStore>,
     ) -> Self {
         let capture = Arc::new(CaptureService::new(factory, db.clone(), captures_dir));
-        let compositions = Arc::new(CompositionService::new(db.clone(), compositions_dir.clone(), Some(layouts_dir.clone())));
+        let assets_dir = compositions_dir.parent().map(|p| p.join("template_assets")).unwrap_or_else(|| PathBuf::from("template_assets"));
+        let templates = Arc::new(TemplateStore::new(db.clone(), assets_dir));
+        let compositions = Arc::new(CompositionService::new(db.clone(), compositions_dir.clone(), Some(layouts_dir.clone())).with_templates(templates.clone()));
         let mut config = QueueConfig::default();
         if let Ok(Some(limit)) = db.get_setting::<u32>(SETTING_COPIES_LIMIT) {
             config.copies_limit_per_event = Some(limit);
@@ -132,7 +136,7 @@ impl AppState {
             Arc::new(crate::fleet::service::FleetAgent::new(db.clone(), store, provider, probes, actions, events.clone(), lock, env!("CARGO_PKG_VERSION")))
         };
         let _fleet_worker = crate::fleet::service::FleetWorker::spawn(fleet.clone());
-        Self { db, capture, compositions, layouts_dir: Some(layouts_dir), printing, events, design, secrets, uploads, triggers, media, thumbs, fleet, fleet_camera, printing_backend: printer_backend, _print_worker, _upload_worker, _media_worker, _fleet_worker }
+        Self { db, capture, compositions, templates, layouts_dir: Some(layouts_dir), printing, events, design, secrets, uploads, triggers, media, thumbs, fleet, fleet_camera, printing_backend: printer_backend, _print_worker, _upload_worker, _media_worker, _fleet_worker }
     }
 }
 

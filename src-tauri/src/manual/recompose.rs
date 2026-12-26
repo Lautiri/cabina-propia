@@ -55,7 +55,7 @@ pub enum PlanError {
 }
 
 /// `allowed` = captures the operator may use besides the original ones (same session).
-/// `new_layout_photos` = photo count of the target layout when the layout changes.
+/// `new_layout_photos` = photo count of the target layout or template, when it may differ from the original's.
 pub fn plan(orig: &Original, edit: &RecomposeEdit, allowed: &[i64], new_layout_photos: Option<usize>) -> Result<ComposeRequest, PlanError> {
     let layout_changed = edit.layout_id.as_deref().is_some_and(|l| l != orig.layout_id);
     let options_changed = edit.grading.is_some() || edit.grayscale.is_some() || edit.duplicate_2up.is_some();
@@ -63,7 +63,7 @@ pub fn plan(orig: &Original, edit: &RecomposeEdit, allowed: &[i64], new_layout_p
         return Err(PlanError::NoChanges);
     }
     let mut ids = orig.capture_ids.clone();
-    if layout_changed && let Some(n) = new_layout_photos {
+    if let Some(n) = new_layout_photos {
         if ids.len() >= n {
             ids.truncate(n);
         } else {
@@ -189,8 +189,10 @@ pub fn recompose(db: &Db, svc: &CompositionService, now_ms: i64, id: i64, edit: 
         let allowed: Vec<i64> = alternatives(&conn, &orig, 500)?.into_iter().map(|c| c.id).collect();
         (orig, allowed)
     };
-    let photos = match edit.layout_id.as_deref() {
-        Some(l) if l != orig.layout_id => Some(svc.layout_photo_count(l)?),
+    // A saved template decides the count whatever the layout says.
+    let photos = match (svc.template_photo_count(orig.event_id)?, edit.layout_id.as_deref()) {
+        (Some(n), _) => Some(n),
+        (None, Some(l)) if l != orig.layout_id => Some(svc.layout_photo_count(l)?),
         _ => None,
     };
     let req = plan(&orig, edit, &allowed, photos)?;
@@ -232,6 +234,9 @@ pub fn versions(conn: &Connection, id: i64) -> rusqlite::Result<Vec<VersionInfo>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compositor::template::{default_template, LayerKind};
+    use crate::compositor::template_store::TemplateStore;
+    use std::sync::Arc;
     use image::{Rgb, RgbImage};
 
     fn orig() -> Original {
@@ -351,5 +356,34 @@ mod tests {
         assert_eq!(orig_caps, format!("[{},{},{}]", caps[0], caps[1], caps[2]), "original row unchanged");
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM operator_actions WHERE action = 'recompose'", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 2);
+    }
+
+    #[test]
+    fn a_saved_template_decides_how_many_photos_a_recompose_uses() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open_in_memory().unwrap();
+        db.conn().execute("INSERT INTO events (id, name) VALUES (1, 'e')", []).unwrap();
+        let store = Arc::new(TemplateStore::new(db.clone(), dir.path().join("assets")));
+        let svc = CompositionService::new(db.clone(), dir.path().join("out"), None).with_templates(store.clone());
+        let mut caps = vec![];
+        for i in 0..4 {
+            let p = dir.path().join(format!("{i}.jpg"));
+            std::fs::write(&p, jpeg([i * 60, 0, 0])).unwrap();
+            let conn = db.conn();
+            conn.execute("INSERT INTO captures (event_id, path, width, height, kind) VALUES (1, ?1, 64, 48, 'still')", [p.to_string_lossy()]).unwrap();
+            caps.push(conn.last_insert_rowid());
+        }
+        let first = svc
+            .compose_strip(&ComposeRequest { layout_id: "10X15-1".into(), capture_ids: caps[..3].to_vec(), event_id: Some(1), ..Default::default() })
+            .unwrap();
+        let mut doc = default_template();
+        let mut fourth = doc.layers[3].clone();
+        fourth.id = "photo-4".into();
+        fourth.kind = LayerKind::Photo { photo: 3, radius: 0.0 };
+        doc.layers.push(fourth);
+        store.save(1, &doc).unwrap();
+        let v2 = recompose(&db, &svc, 5, first.id, &RecomposeEdit { grayscale: Some(true), ..Default::default() }).unwrap();
+        let used: String = db.conn().query_row("SELECT capture_ids FROM compositions WHERE id = ?1", [v2.id], |r| r.get(0)).unwrap();
+        assert_eq!(serde_json::from_str::<Vec<i64>>(&used).unwrap(), caps);
     }
 }

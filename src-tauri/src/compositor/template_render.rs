@@ -7,7 +7,7 @@ use image::{imageops, Rgb, RgbImage, RgbaImage};
 
 use super::grading::{self, Grading};
 use super::layout::parse_hex_color;
-use super::render::{cover, resize_rgba, ComposeError, ComposeResult, Photo};
+use super::render::{cover, ComposeError, ComposeResult, Photo};
 use super::template::{Layer, LayerKind, TemplateDoc};
 use super::text;
 
@@ -241,6 +241,7 @@ pub fn render_sheet(doc: &TemplateDoc, photos: &[Photo], grading: &Grading, asse
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compositor::render::resize_rgba;
     use crate::compositor::template::{default_template, TemplateFont};
     use image::{Rgb, Rgba};
 
@@ -401,6 +402,22 @@ mod tests {
             assert!((35..=60).contains(&(y1 - y0)), "cap height follows the em size: {}", y1 - y0);
             let narrow = ink(&strip(vec![text("HOLA HOLA", font, 60.0, 40.0)], &[], &Fake::default())).unwrap();
             assert!(narrow.2 - narrow.0 > 200, "not clipped nor wrapped: {narrow:?}");
+        }
+    }
+
+    #[test]
+    fn font_size_is_the_css_em_size_in_strip_pixels() {
+        use ab_glyph::{Font, FontRef};
+        for (font, bytes) in [
+            (TemplateFont::Anton, include_bytes!("../../assets/fonts/Anton-Regular.ttf").as_slice()),
+            (TemplateFont::Jakarta, include_bytes!("../../assets/fonts/PlusJakartaSans-Bold.ttf").as_slice()),
+        ] {
+            let face = FontRef::try_from_slice(bytes).unwrap();
+            let h = face.outline(face.glyph_id('H')).unwrap().bounds;
+            let cap = f64::from((h.max.y - h.min.y).abs() / face.units_per_em().unwrap()) * 80.0;
+            let (_, y0, _, y1) = ink(&strip(vec![text("H", font, 80.0, 200.0)], &[], &Fake::default())).unwrap();
+            let measured = f64::from(y1 - y0 + 1);
+            assert!((measured - cap).abs() <= 1.5, "{font:?}: cap height {measured}px, expected {cap:.1}px");
         }
     }
 
