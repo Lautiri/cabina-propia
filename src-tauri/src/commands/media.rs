@@ -146,3 +146,9 @@ pub async fn read_media_file(state: State<'_, AppState>, media_id: i64) -> Resul
 pub fn get_media_share(state: State<'_, AppState>, upload_id: i64) -> Result<Option<ShareStatus>, CommandError> {
     state.uploads.share_status_of_upload(upload_id).map_err(Into::into)
 }
+
+/// The guest kept the session video: it may be uploaded. Hashing the file runs off the UI thread.
+#[tauri::command]
+pub async fn release_session_video(state: State<'_, AppState>, job_id: i64) -> Result<MediaJob, CommandError> {
+    on_queue(state.media.clone(), move |q| q.release_session_video(job_id)).await
+}

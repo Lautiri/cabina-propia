@@ -155,6 +155,7 @@ pub fn run() {
             commands::manual::manual_list_actions,
             commands::media::read_media_file,
             commands::media::get_media_share,
+            commands::media::release_session_video,
             commands::fleet::fleet_report_state,
             commands::fleet::get_fleet_status,
             commands::fleet::set_fleet_label,

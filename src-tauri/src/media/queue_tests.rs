@@ -483,6 +483,7 @@ fn a_session_video_records_from_the_tap_and_is_finished_by_the_worker() {
     assert_eq!(f.q.finish_session_video(id).unwrap(), id);
     assert!(!tapped(&f));
     assert_eq!(f.q.get(id).unwrap().state, JobState::Queued);
+    f.q.release_session_video(id).unwrap();
     assert_eq!(f.q.tick().unwrap(), TickOutcome::Done { job_id: id });
 
     let done = f.q.get(id).unwrap();
@@ -497,6 +498,44 @@ fn a_session_video_records_from_the_tap_and_is_finished_by_the_worker() {
     assert!(!f.dir.path().join("tmp").join(format!("job_{id}")).exists());
     assert!(matches!(f.q.finish_session_video(id), Err(MediaError::InvalidState { .. })));
     assert!(matches!(f.q.finish_session_video(999), Err(MediaError::NotFound(999))));
+}
+
+#[test]
+fn a_session_video_is_uploaded_only_once_the_guest_accepts_it() {
+    let f = fx(vec![Behavior::Ok { bytes: 500 }]);
+    let id = f.q.start_session_video(Some(1)).unwrap();
+    camera_frames(&f.source, 2);
+    f.q.finish_session_video(id).unwrap();
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Done { job_id: id });
+    assert_eq!(f.q.get(id).unwrap().outputs[0].upload_id, None, "held until accepted");
+    assert!(f.up.session_videos.lock().unwrap().is_empty());
+
+    let released = f.q.release_session_video(id).unwrap();
+    assert!(released.outputs[0].upload_id.is_some());
+    f.q.release_session_video(id).unwrap();
+    assert_eq!(f.up.session_videos.lock().unwrap().len(), 1, "released twice, uploaded once");
+}
+
+#[test]
+fn an_accepted_session_video_still_uploads_when_encoding_ends_after_the_next_guest_started() {
+    let f = fx(vec![Behavior::Ok { bytes: 500 }, Behavior::Ok { bytes: 500 }]);
+    let accepted = f.q.start_session_video(Some(1)).unwrap();
+    camera_frames(&f.source, 2);
+    f.q.finish_session_video(accepted).unwrap();
+    assert!(f.q.release_session_video(accepted).unwrap().outputs.is_empty());
+    let next = f.q.start_session_video(Some(1)).unwrap();
+
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Done { job_id: accepted });
+    assert!(f.q.get(accepted).unwrap().outputs[0].upload_id.is_some());
+    assert_eq!(f.q.get(next).unwrap().state, JobState::Encoding, "the next recording goes on");
+}
+
+#[test]
+fn only_session_videos_are_released() {
+    let f = fx(vec![]);
+    let video = f.q.enqueue(&job(ClipKind::Video)).unwrap();
+    assert!(matches!(f.q.release_session_video(video.id), Err(MediaError::Invalid(_))));
+    assert!(matches!(f.q.release_session_video(999), Err(MediaError::NotFound(999))));
 }
 
 #[test]

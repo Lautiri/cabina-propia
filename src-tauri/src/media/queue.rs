@@ -193,6 +193,9 @@ pub struct MediaQueue {
     active: Mutex<Option<(i64, Arc<AtomicBool>)>>,
     wake: (Mutex<bool>, Condvar),
     sessions: Mutex<Sessions>,
+    /// Session-video jobs whose guest accepted them; only these are ever uploaded. Kept in memory: a restart
+    /// fails every unfinished job anyway. The lock also keeps the worker and a release from enqueueing twice.
+    released: Mutex<std::collections::HashSet<i64>>,
 }
 
 /// Percent of the recording done, reported to `on_progress` only when it changes.
@@ -238,6 +241,7 @@ impl MediaQueue {
             active: Mutex::new(None),
             wake: (Mutex::new(false), Condvar::new()),
             sessions: Mutex::default(),
+            released: Mutex::default(),
         }
     }
 
@@ -398,6 +402,46 @@ impl MediaQueue {
         self.emit_job(id);
         self.notify();
         Ok(id)
+    }
+
+    /// The guest kept this session video: upload it now, or as soon as it is encoded.
+    pub fn release_session_video(&self, id: i64) -> Result<MediaJob, MediaError> {
+        let job = self.get(id)?;
+        if job.kind != ClipKind::Session.as_str() {
+            return Err(MediaError::Invalid("only a session video is released".into()));
+        }
+        self.released.lock().unwrap_or_else(|p| p.into_inner()).insert(id);
+        if self.upload_released(id)? {
+            self.emit_job(id);
+        }
+        self.get(id)
+    }
+
+    /// Hands the files of a released job that are not queued yet to the upload queue.
+    fn upload_released(&self, id: i64) -> Result<bool, MediaError> {
+        let released = self.released.lock().unwrap_or_else(|p| p.into_inner());
+        if !released.contains(&id) {
+            return Ok(false);
+        }
+        let pending: Vec<(i64, i64, Option<i64>, String)> = {
+            let conn = self.db.conn();
+            let rows = conn
+                .prepare(
+                    "SELECT m.id, m.event_id, j.session_id, m.path FROM media m JOIN media_jobs j ON j.id = m.job_id
+                     WHERE m.job_id=?1 AND m.upload_id IS NULL AND m.event_id IS NOT NULL",
+                )?
+                .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .collect::<Result<_, _>>()?;
+            rows
+        };
+        let mut queued = false;
+        for (media_id, event_id, session_id, path) in pending {
+            if let Some(upload_id) = self.uploader.enqueue_session_video(event_id, &path, session_id) {
+                self.db.conn().execute("UPDATE media SET upload_id=?2 WHERE id=?1", params![media_id, upload_id])?;
+                queued = true;
+            }
+        }
+        Ok(queued)
     }
 
     /// Removes a session video the worker has not picked up yet.
@@ -858,7 +902,8 @@ impl MediaQueue {
 
     // ---- result ----------------------------------------------------------------------------------
 
-    /// Moves outputs into their final place, registers them and hands them to the upload queue.
+    /// Moves outputs into their final place, registers them and hands them to the upload queue. A session video
+    /// waits there until the guest accepts it.
     fn register(&self, id: i64, kind: ClipKind, produced: Vec<Produced>) -> Result<(), MediaError> {
         let (event_id, session_id): (Option<i64>, Option<i64>) =
             self.db.conn().query_row("SELECT event_id, session_id FROM media_jobs WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -881,17 +926,17 @@ impl MediaQueue {
                 )?;
                 conn.last_insert_rowid()
             };
-            if let Some(ev) = event_id {
+            if let Some(ev) = event_id
+                && kind != ClipKind::Session
+            {
                 let upload_kind = if p.kind == "gif" { UploadKind::Gif } else { UploadKind::Video };
-                let upload = if kind == ClipKind::Session {
-                    self.uploader.enqueue_session_video(ev, &path_str, session_id)
-                } else {
-                    self.uploader.enqueue(ev, upload_kind, &path_str, session_id)
-                };
-                if let Some(upload_id) = upload {
+                if let Some(upload_id) = self.uploader.enqueue(ev, upload_kind, &path_str, session_id) {
                     self.db.conn().execute("UPDATE media SET upload_id=?2 WHERE id=?1", params![media_id, upload_id])?;
                 }
             }
+        }
+        if kind == ClipKind::Session {
+            self.upload_released(id)?;
         }
         Ok(())
     }
