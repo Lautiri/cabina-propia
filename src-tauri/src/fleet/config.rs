@@ -1,5 +1,5 @@
 //! Remote configuration, applied through an explicit allowlist. Anything not listed here (printer, calibration,
-//! camera, PIN, API key, ffmpeg path, mode...) is ignored no matter what the server sends.
+//! camera, API key, ffmpeg path, mode...) is ignored no matter what the server sends.
 
 use serde_json::Value;
 
@@ -79,7 +79,7 @@ mod tests {
             &mut s,
             &json!({
                 "copies": 3, "flash": false, "welcomeText": "  Hola  ", "language": "en",
-                "printer": "Evil", "operatorPin": "0000", "apiKey": "k", "ffmpegPath": "C:/x.exe", "offsetXPct": 5, "mode": "mirror", "unknown": 1
+                "printer": "Evil", "serialPort": "COM3", "apiKey": "k", "ffmpegPath": "C:/x.exe", "offsetXPct": 5, "mode": "mirror", "unknown": 1
             }),
         );
         assert_eq!((s.copies, s.flash, s.welcome_text.as_str(), s.language.as_str()), (3, false, "Hola", "en"));
@@ -89,7 +89,7 @@ mod tests {
         assert_eq!(r.applied.len(), 4);
         let mut ignored = r.ignored.clone();
         ignored.sort();
-        assert_eq!(ignored, ["apiKey", "ffmpegPath", "mode", "offsetXPct", "operatorPin", "printer", "unknown"]);
+        assert_eq!(ignored, ["apiKey", "ffmpegPath", "mode", "offsetXPct", "printer", "serialPort", "unknown"]);
     }
 
     #[test]

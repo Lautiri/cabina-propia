@@ -1,6 +1,6 @@
 //! Turns local changes into outbox items. Each producer scans only what changed since its watermark, so the cost
-//! of a scan is proportional to the change, not to the history. Payloads carry business data only: never the PIN,
-//! API key, file paths or calibration.
+//! of a scan is proportional to the change, not to the history. Payloads carry business data only: never
+//! the API key, file paths or calibration.
 
 use rusqlite::params;
 use serde_json::{json, Value};

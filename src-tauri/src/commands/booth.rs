@@ -1,7 +1,6 @@
 use tauri::State;
 
 use super::CommandError;
-use crate::booth::pin::{self, PinError};
 use crate::booth::settings::{self, BoothSettings, SettingsError};
 use crate::printing::queue::SETTING_PAPER;
 use crate::printing::testpage::render_test_page;
@@ -10,12 +9,6 @@ use crate::state::AppState;
 
 impl From<SettingsError> for CommandError {
     fn from(e: SettingsError) -> Self {
-        Self(e.to_string())
-    }
-}
-
-impl From<PinError> for CommandError {
-    fn from(e: PinError) -> Self {
         Self(e.to_string())
     }
 }
@@ -29,30 +22,6 @@ pub fn get_booth_settings(state: State<'_, AppState>) -> BoothSettings {
 pub fn save_booth_settings(state: State<'_, AppState>, settings: BoothSettings) -> Result<BoothSettings, CommandError> {
     settings::save(&state.db, &settings)?;
     Ok(settings)
-}
-
-/// Hashing is deliberately slow (iterated), so it stays off the async runtime threads.
-#[tauri::command]
-pub async fn verify_operator_pin(state: State<'_, AppState>, pin: String) -> Result<bool, CommandError> {
-    let db = state.db.clone();
-    tauri::async_runtime::spawn_blocking(move || pin::verify_pin(&db, &pin))
-        .await
-        .map_err(|e| CommandError(e.to_string()))?
-        .map_err(Into::into)
-}
-
-#[tauri::command]
-pub async fn change_operator_pin(state: State<'_, AppState>, current: String, new: String) -> Result<(), CommandError> {
-    let db = state.db.clone();
-    tauri::async_runtime::spawn_blocking(move || pin::change_pin(&db, &current, &new))
-        .await
-        .map_err(|e| CommandError(e.to_string()))?
-        .map_err(Into::into)
-}
-
-#[tauri::command]
-pub fn operator_pin_is_default(state: State<'_, AppState>) -> Result<bool, CommandError> {
-    Ok(pin::is_default_pin(&state.db)?)
 }
 
 /// Prints the calibration page with the given (not necessarily saved) overscan/offset so the operator can tune live.

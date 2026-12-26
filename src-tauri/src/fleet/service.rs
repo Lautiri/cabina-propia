@@ -335,7 +335,7 @@ mod tests {
         assert_eq!((hb.mode, hb.label.as_deref(), hb.app_version.as_str()), (RunMode::Booth, Some("Lobby"), "0.1.0"));
         assert_eq!((hb.status.queues.print, hb.status.queues.uploads, hb.status.disk_free_mb), (1, 2, 20_480));
         let text = serde_json::to_string(hb).unwrap();
-        for forbidden in ["pin", "apiKey", "path", "calibration", "Bearer"] {
+        for forbidden in ["apiKey", "path", "calibration", "Bearer"] {
             assert!(!text.to_lowercase().contains(&forbidden.to_lowercase()), "{forbidden} leaked: {text}");
         }
         assert_eq!(r.agent.status().last_error, None);

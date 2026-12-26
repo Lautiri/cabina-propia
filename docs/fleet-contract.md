@@ -16,7 +16,7 @@ Response: `serverTime`, `config?{version, settings}`, `commands[{id, type}]`.
   `flash`, `welcomeText`, `thanksText`, `language`). Everything else is ignored.
 - Commands: `refresh_config`, `prefetch_designs`, `flush_uploads`, `lock_guest_flow`, `unlock_guest_flow`.
   Each id runs once, is acked in the next heartbeat, and unknown types are acked without running.
-- Never sent: PIN, API key, file paths, calibration.
+- Never sent: API key, file paths, calibration.
 
 ## POST /api/fleet/sync
 
