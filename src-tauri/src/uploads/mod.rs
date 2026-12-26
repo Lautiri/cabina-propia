@@ -101,6 +101,9 @@ pub struct CreateUploadRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
     pub kind: UploadKind,
+    /// Same value for every file of one guest session; servers that do not group files ignore it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -120,6 +123,9 @@ pub struct ShareInfo {
     pub share_url: String,
     #[serde(default)]
     pub drive_file_id: Option<String>,
+    /// One link for every file of the session; absent on servers without session pages.
+    #[serde(default)]
+    pub session_share_url: Option<String>,
 }
 
 /// Inclusive byte range of one chunk plus the total size.

@@ -351,6 +351,10 @@ CREATE INDEX idx_media_jobs_state ON media_jobs(state, id);
 CREATE INDEX idx_media_jobs_event_kind ON media_jobs(event_id, kind);
 CREATE INDEX idx_media_job ON media(job_id);
 CREATE INDEX idx_media_event ON media(event_id, created_at);
+"#,
+// The link the platform may return for all the files of one guest session.
+r#"
+ALTER TABLE uploads ADD COLUMN session_share_url TEXT;
 "#];
 
 pub fn schema_version(conn: &Connection) -> Result<u32, DbError> {
@@ -452,7 +456,7 @@ mod tests {
         )
         .unwrap();
 
-        run_migrations(&mut conn).unwrap();
+        run_migrations_to(&mut conn, 10).unwrap();
 
         assert_eq!(schema_version(&conn).unwrap(), 10);
         let job = "SELECT COUNT(*) FROM media_jobs WHERE id=7 AND event_id=1 AND session_id=3 AND kind='boomerang' AND state='done' AND progress=100 AND enqueued_at=5 AND encode_ms=9";

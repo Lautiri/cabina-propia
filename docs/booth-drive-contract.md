@@ -15,13 +15,20 @@ Same base URL and API key as the design API (Settings > design API). Platform ca
 | Call | Request | Response |
 |---|---|---|
 | Ensure event folder | `POST /api/booth/events` `{ eventId, name, clientName, date }` | `{ folderId, folderUrl }` |
-| Create upload | `POST /api/booth/uploads` `{ eventId, fileName, mimeType, size, sha256?, kind }` | `{ uploadId, sessionUri, expiresAt }` |
+| Create upload | `POST /api/booth/uploads` `{ eventId, fileName, mimeType, size, sha256?, kind, sessionKey? }` | `{ uploadId, sessionUri, expiresAt }` |
 | Upload bytes | `PUT <sessionUri>` (Google resumable) | see below |
-| Complete | `POST /api/booth/uploads/{uploadId}/complete` `{ driveFileId }` | `{ shareId, shareUrl, driveFileId }` |
+| Complete | `POST /api/booth/uploads/{uploadId}/complete` `{ driveFileId }` | `{ shareId, shareUrl, driveFileId, sessionShareUrl? }` |
 
 - `eventId` is a stable remote key the booth generates once per event (`cab-<24 hex>`), persisted before the first call so retries reach the same folder. It is not the local row id.
 - `date` is the date part of the event start (`YYYY-MM-DD`), empty when the event has none.
 - `kind` is `photo | strip | video | gif`. `sha256` is lowercase hex of the file.
+
+## Guest sessions (optional)
+Both fields are optional in each direction, so a server that ignores `sessionKey` and omits `sessionShareUrl` keeps working unchanged.
+- `sessionKey` (request): the same string for every file of one guest session (photos, strip, clips, session video), absent for files outside a session. It is `<eventId>-s<n>`: unique across booths, at most 120 characters of `[A-Za-z0-9_-]`, and stable across retries. A server may group files by it; it must not require it.
+- `sessionShareUrl` (complete response): one link to every file of the session. Because files finish in any order, the page behind it should also show files that complete later. Return it on every `complete` of the session.
+- When present, the booth shows that link as a single QR (`coversSession: true` on share events and share status). When absent or empty, each code leads to its own file and the booth shows separate, labeled codes for photos and video.
+- The session video is uploaded with `kind: "video"` and follows the event's `upload.sessionVideo` switch (on by default), not the videos/GIFs opt-in.
 
 ## Resumable PUT (Google)
 - Chunks are multiples of 256 KiB (default 1 MiB, setting `uploads.chunk_bytes`); only the last chunk may be shorter. Header `Content-Range: bytes a-b/total`.
