@@ -216,6 +216,23 @@ fn still_links_to_event() {
 }
 
 #[test]
+fn still_records_the_guest_session_it_was_taken_for() {
+    let (svc, _st, _d, db) = setup((64, 36));
+    db.conn().execute("INSERT INTO events (id, name) VALUES (1, 'boda')", []).unwrap();
+    db.conn().execute("INSERT INTO sessions (id, event_id, started_at) VALUES (7, 1, 1)", []).unwrap();
+    let session_of = |id: i64| -> Option<i64> {
+        db.conn().query_row("SELECT session_id FROM captures WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+    };
+    let rec = svc.capture_still_for_session(None, Some(1), Some(7)).unwrap();
+    assert_eq!(session_of(rec.id), Some(7));
+    // A session that no longer exists must not fail the guest's photo.
+    let rec = svc.capture_still_for_session(None, Some(1), Some(999)).unwrap();
+    assert_eq!(session_of(rec.id), None);
+    let rec = svc.capture_still(None, Some(1)).unwrap();
+    assert_eq!(session_of(rec.id), None);
+}
+
+#[test]
 fn burst_captures_n_frames_spaced_by_interval() {
     let (svc, st, _d, db) = setup((64, 36));
     let t = Instant::now();

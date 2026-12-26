@@ -72,6 +72,11 @@ export interface SessionDeps {
 export function createSessionTracker(deps: SessionDeps, onStartRejected: (err: unknown) => void) {
   const open = new Map<number, Promise<number | null>>();
   return {
+    /**
+     * Persisted id of a machine session that has not finished. Ask when the work starts, not when it ends:
+     * the promise stays bound to that guest however late it is used.
+     */
+    sessionId: (session: number): Promise<number | null> => open.get(session) ?? Promise.resolve(null),
     handle(events: SessionEvent[]) {
       for (const e of events) {
         if (e.type === "start") {

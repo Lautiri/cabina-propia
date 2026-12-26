@@ -11,8 +11,8 @@ export type PrintOutcome = { ok: true } | { ok: false; reason: PrintWarning };
 
 export interface ControllerDeps {
   now(): number;
-  /** Takes one photo and resolves to its capture id. */
-  capture(): Promise<number>;
+  /** Takes one photo for that machine session and resolves to its capture id. */
+  capture(session: number): Promise<number>;
   compose(captureIds: number[]): Promise<number>;
   print(compositionId: number, copies: number): Promise<PrintOutcome>;
   /** Records and encodes a clip; `onQueued` receives the job id so the runner can cancel it. */
@@ -21,6 +21,7 @@ export interface ControllerDeps {
     seconds: number,
     onProgress: (phase: ClipPhase, percent: number) => void,
     onQueued: (jobId: number) => void,
+    session: number,
   ): Promise<ClipResult>;
   /** Stops a clip job whose guest walked away. */
   cancelClip?(jobId: number): Promise<unknown>;
@@ -71,7 +72,7 @@ export function createEffectRunner(deps: ControllerDeps, send: (event: BoothEven
           break;
         case "capture":
           clearTimers();
-          deps.capture().then(
+          deps.capture(fx.session).then(
             (captureId) => emit({ type: "captureDone", session: fx.session, captureId, now: deps.now() }),
             () => emit({ type: "captureFailed", session: fx.session, now: deps.now() }),
           );
@@ -94,6 +95,7 @@ export function createEffectRunner(deps: ControllerDeps, send: (event: BoothEven
               fx.seconds,
               (phase, percent) => emit({ type: "clipProgress", session: fx.session, phase, percent, now: deps.now() }),
               (jobId) => (activeClip = jobId),
+              fx.session,
             )
             .then(
               (clip) => {

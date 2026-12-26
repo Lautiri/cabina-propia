@@ -347,22 +347,6 @@ impl UploadQueue {
         Ok(self.db.conn().query_row(sql, [id], |r| r.get::<_, Option<i64>>(0)).optional()?.flatten())
     }
 
-    /// For files produced right now: the recorded session, else the guest session in progress.
-    fn current_session(&self, new: &NewUpload) -> Result<Option<i64>, QueueError> {
-        if let Some(id) = self.recorded_session(new)? {
-            return Ok(Some(id));
-        }
-        Ok(self
-            .db
-            .conn()
-            .query_row(
-                "SELECT id FROM sessions WHERE event_id=?1 AND ended_at IS NULL AND source='guest' ORDER BY id DESC LIMIT 1",
-                [new.event_id],
-                |r| r.get(0),
-            )
-            .optional()?)
-    }
-
     fn enqueue_in(&self, new: &NewUpload, session_id: Option<i64>) -> Result<EnqueueResult, QueueError> {
         // Unique across booths (the event key is random) and stable across retries (persisted on the row).
         let session_key = match session_id {
@@ -421,7 +405,7 @@ impl UploadQueue {
             return Ok(None);
         }
         let new = NewUpload { event_id, kind: UploadKind::Strip, file_path: path, composition_id: Some(composition_id), capture_id: None };
-        self.enqueue_in(&new, self.current_session(&new)?).map(Some)
+        self.enqueue(&new).map(Some)
     }
 
     /// Enqueues a raw capture when the event's policy wants raw photos.
@@ -437,7 +421,7 @@ impl UploadQueue {
             return Ok(None);
         }
         let new = NewUpload { event_id, kind: UploadKind::Photo, file_path: path, composition_id: None, capture_id: Some(capture_id) };
-        self.enqueue_in(&new, self.current_session(&new)?).map(Some)
+        self.enqueue(&new).map(Some)
     }
 
     /// Enqueues a finished video / GIF when the event's policy wants media. `Ok(None)` = not wanted.
@@ -447,10 +431,6 @@ impl UploadQueue {
             return Ok(None);
         }
         let new = NewUpload { event_id, kind, file_path: path.to_string(), composition_id: None, capture_id: None };
-        let session_id = match session_id {
-            Some(s) => Some(s),
-            None => self.current_session(&new)?,
-        };
         self.enqueue_in(&new, session_id).map(Some)
     }
 
@@ -1108,7 +1088,8 @@ mod tests {
         let sid = f.session(ev);
         let strip = f.composition(Some(ev), "s.jpg");
         f.db.conn().execute("UPDATE compositions SET session_id = ?1 WHERE id = ?2", params![sid, strip]).unwrap();
-        let photo = f.capture(Some(ev), "p.jpg"); // no session column: the open session applies
+        let photo = f.capture(Some(ev), "p.jpg");
+        f.db.conn().execute("UPDATE captures SET session_id = ?1 WHERE id = ?2", params![sid, photo]).unwrap();
         f.reader.put("s.jpg", bytes(100, 1));
         f.reader.put("p.jpg", bytes(100, 2));
         f.reader.put("v.mp4", bytes(100, 3));
@@ -1127,6 +1108,29 @@ mod tests {
         let want = |n: &str| (n.to_string(), Some(key.clone()));
         assert_eq!(sent, vec![("loose.jpg".to_string(), None), want("p.jpg"), want("s.jpg"), want("v.mp4")]);
         assert_eq!(f.api.created().iter().find(|r| r.file_name == "v.mp4").unwrap().kind, UploadKind::Video);
+    }
+
+    #[tokio::test]
+    async fn a_file_without_a_recorded_session_never_borrows_the_open_one() {
+        let f = fx();
+        let ev = f.event();
+        let mut overrides = f.events.get(ev).unwrap().overrides;
+        overrides.upload.raw_photos = Some(true);
+        overrides.upload.media = Some(true);
+        f.events.update_overrides(ev, &serde_json::to_value(overrides).unwrap()).unwrap();
+        // Guest A's files were stored without a session; guest B's session is the open one.
+        let strip = f.composition(Some(ev), "s.jpg");
+        let photo = f.capture(Some(ev), "p.jpg");
+        f.session(ev);
+        f.reader.put("s.jpg", bytes(100, 1));
+        f.reader.put("p.jpg", bytes(100, 2));
+        f.reader.put("v.mp4", bytes(100, 3));
+        f.q.auto_enqueue_strip(strip).unwrap().unwrap();
+        f.q.auto_enqueue_capture(photo).unwrap().unwrap();
+        f.q.auto_enqueue_media(ev, UploadKind::Video, "v.mp4", None).unwrap().unwrap();
+        f.drain().await;
+        let keys: Vec<Option<String>> = f.api.created().into_iter().map(|r| r.session_key).collect();
+        assert_eq!(keys, vec![None, None, None]);
     }
 
     #[test]

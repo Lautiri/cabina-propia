@@ -7,7 +7,8 @@ import type { SessionVideoRecorder } from "../media/sessionVideo";
 
 export interface MirrorDeps {
   now(): number;
-  capture(): Promise<number>;
+  /** Takes one photo for that machine session and resolves to its capture id. */
+  capture(session: number): Promise<number>;
   compose(captureIds: number[]): Promise<number>;
   print(compositionId: number, copies: number): Promise<PrintOutcome>;
   playSound(cue: SoundCue): void;
@@ -16,6 +17,7 @@ export interface MirrorDeps {
     seconds: number,
     onProgress: (phase: ClipPhase, percent: number) => void,
     onQueued: (jobId: number) => void,
+    session: number,
   ): Promise<ClipResult>;
   cancelClip?(jobId: number): Promise<unknown>;
   sessionVideo?: SessionVideoRecorder;
@@ -68,7 +70,7 @@ export function createMirrorRunner(deps: MirrorDeps, send: (event: MirrorEvent) 
           deps.playSound(fx.cue);
           break;
         case "capture":
-          deps.capture().then(
+          deps.capture(fx.session).then(
             (captureId) => emit({ type: "captureDone", session: fx.session, captureId, now: deps.now() }),
             () => emit({ type: "captureFailed", session: fx.session, now: deps.now() }),
           );
@@ -84,6 +86,7 @@ export function createMirrorRunner(deps: MirrorDeps, send: (event: MirrorEvent) 
               fx.seconds,
               (phase, percent) => emit({ type: "clipProgress", session: fx.session, phase, percent, now: deps.now() }),
               (jobId) => (activeClip = jobId),
+              fx.session,
             )
             .then(
               (clip) => {

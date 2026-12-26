@@ -65,6 +65,10 @@ impl AppState {
         let capture = Arc::new(CaptureService::new(factory, db.clone(), captures_dir));
         let assets_dir = compositions_dir.parent().map(|p| p.join("template_assets")).unwrap_or_else(|| PathBuf::from("template_assets"));
         let templates = Arc::new(TemplateStore::new(db.clone(), assets_dir));
+        // No editor is open yet, so nothing can undo back to an image that no saved template uses.
+        if let Err(e) = templates.purge_unused() {
+            eprintln!("template asset sweep failed: {e}");
+        }
         let compositions = Arc::new(CompositionService::new(db.clone(), compositions_dir.clone(), Some(layouts_dir.clone())).with_templates(templates.clone()));
         let mut config = QueueConfig::default();
         if let Ok(Some(limit)) = db.get_setting::<u32>(SETTING_COPIES_LIMIT) {

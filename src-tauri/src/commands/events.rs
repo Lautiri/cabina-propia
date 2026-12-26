@@ -87,7 +87,12 @@ pub fn close_event(state: State<'_, AppState>, id: i64, tz_offset_minutes: i32) 
 
 #[tauri::command]
 pub fn delete_event(state: State<'_, AppState>, id: i64) -> Result<(), CommandError> {
-    Ok(state.events.delete(id)?)
+    state.events.delete(id)?;
+    // The rows went with the event; a failed sweep is retried at the next app start.
+    if let Err(e) = state.templates.sweep_files() {
+        eprintln!("template asset sweep failed: {e}");
+    }
+    Ok(())
 }
 
 #[tauri::command]

@@ -61,6 +61,7 @@ describe("effect runner", () => {
     ok.runner.run([{ type: "capture", shot: 0, session: 3 }]);
     await vi.advanceTimersByTimeAsync(0);
     expect(ok.events).toEqual([{ type: "captureDone", session: 3, captureId: 11, now: 42 }]);
+    expect(ok.deps.capture).toHaveBeenCalledWith(3);
 
     const bad = setup({ capture: vi.fn().mockRejectedValue(new Error("camera gone")) });
     bad.runner.run([{ type: "capture", shot: 0, session: 4 }]);
@@ -127,7 +128,7 @@ describe("clip effects", () => {
     const { events, runner } = setup({ recordClip });
     runner.run([{ type: "recordClip", kind: "video", seconds: 8, session: 4 }]);
     await vi.advanceTimersByTimeAsync(0);
-    expect(recordClip).toHaveBeenCalledWith("video", 8, expect.any(Function), expect.any(Function));
+    expect(recordClip).toHaveBeenCalledWith("video", 8, expect.any(Function), expect.any(Function), 4);
     expect(events).toEqual([
       { type: "clipProgress", session: 4, phase: "recording", percent: 50, now: 42 },
       { type: "clipDone", session: 4, clip, now: 42 },

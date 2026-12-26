@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
 use base64::Engine;
+use image::codecs::jpeg::JpegEncoder;
 use image::{imageops, DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbImage, RgbaImage};
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
@@ -15,7 +16,7 @@ use sha2::{Digest, Sha256};
 use super::grading::Grading;
 use super::render::{resize_rgba, ComposeError, ComposeResult, Photo};
 use super::template::{default_template, LayerKind, TemplateDoc, TemplateIssue};
-use super::template_render::{contain, render_sheet, TemplateAssets};
+use super::template_render::{contain, render_sheet, TemplateAssets, MAX_BITMAP};
 use crate::db::{Db, DbError};
 
 pub const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
@@ -152,6 +153,24 @@ fn decode(bytes: &[u8]) -> Result<(RgbaImage, ImageFormat), TemplateError> {
     Ok((img.into_rgba8(), format))
 }
 
+/// Downscales a picture no layer could use at full size, so every stored asset decodes within the bitmap cache.
+/// `None` when it already fits. Keeps the format (and so the alpha of a PNG).
+fn fit_for_rendering(img: &RgbaImage, format: ImageFormat) -> Result<Option<(Vec<u8>, (u32, u32))>, TemplateError> {
+    let max = MAX_BITMAP as u32;
+    if img.width() <= max && img.height() <= max {
+        return Ok(None);
+    }
+    let (w, h) = contain(img.dimensions(), (max, max));
+    let small = DynamicImage::ImageRgba8(resize_rgba(img, w, h)?);
+    let mut out = Vec::new();
+    if format == ImageFormat::Jpeg {
+        small.into_rgb8().write_with_encoder(JpegEncoder::new_with_quality(&mut out, 95)).map_err(image_error)?;
+    } else {
+        small.write_to(&mut Cursor::new(&mut out), format).map_err(image_error)?;
+    }
+    Ok(Some((out, (w, h))))
+}
+
 /// A design drawn for the whole two-strip sheet (aspect nearer 2:3 than 1:3) contributes its left half, which
 /// is what the built-in layouts print on the left strip.
 fn is_sheet_shaped(w: u32, h: u32) -> bool {
@@ -216,13 +235,31 @@ impl TemplateStore {
                  ON CONFLICT(event_id) DO UPDATE SET doc = excluded.doc, updated_at = datetime('now')",
                 params![event_id, serde_json::to_string(doc)?],
             )?;
-            for id in owned.iter().filter(|id| !used.contains(id.as_str())) {
-                tx.execute("DELETE FROM template_assets WHERE id = ?1", [id])?;
-            }
             tx.commit()?;
         }
-        self.sweep()?;
         Ok(doc.clone())
+    }
+
+    /// Drops the assets no saved template references, then their files. Saving never does this: the editor can
+    /// still undo back to a removed image. Call only when no editor history exists, such as at app start.
+    pub fn purge_unused(&self) -> Result<(), TemplateError> {
+        let _files = lock(&self.files);
+        // One statement: a document that cannot be read fails it and nothing is deleted.
+        self.db.conn().execute(
+            "DELETE FROM template_assets WHERE id NOT IN (
+                 SELECT json_extract(layer.value, '$.assetId')
+                 FROM event_templates t, json_each(t.doc, '$.layers') layer
+                 WHERE t.event_id = template_assets.event_id
+                   AND json_extract(layer.value, '$.assetId') IS NOT NULL)",
+            [],
+        )?;
+        self.sweep()
+    }
+
+    /// Removes the files of rows that are gone, such as those of a deleted event.
+    pub fn sweep_files(&self) -> Result<(), TemplateError> {
+        let _files = lock(&self.files);
+        self.sweep()
     }
 
     /// Back to the default template; the event's imported images go with the saved one.
@@ -239,7 +276,7 @@ impl TemplateStore {
         self.sweep()
     }
 
-    /// Removes the files no row points at (unused images, deleted events, interrupted writes). Needs `files`.
+    /// Removes the files no row points at (purged images, deleted events, interrupted writes). Needs `files`.
     fn sweep(&self) -> Result<(), TemplateError> {
         let used: HashSet<String> = self
             .db
@@ -263,7 +300,12 @@ impl TemplateStore {
             return Err(TemplateError::TooLarge);
         }
         let (img, format) = decode(bytes)?;
+        // Content identity is the file the operator picked, whatever gets stored.
         let sha = hex(&Sha256::digest(bytes));
+        let fitted = fit_for_rendering(&img, format)?;
+        let (width, height) = fitted.as_ref().map_or_else(|| img.dimensions(), |f| f.1);
+        drop(img);
+        let stored = fitted.as_ref().map_or(bytes, |f| f.0.as_slice());
         let _files = lock(&self.files);
         self.require_event(event_id)?;
         // The row of this event first, else any row already holding the same content.
@@ -285,10 +327,9 @@ impl TemplateStore {
         if !path.is_file() {
             std::fs::create_dir_all(&self.dir)?;
             let tmp = path.with_extension("part");
-            std::fs::write(&tmp, bytes)?;
+            std::fs::write(&tmp, stored)?;
             std::fs::rename(&tmp, &path)?;
         }
-        let (width, height) = img.dimensions();
         if let Some((id, owner, _)) = same
             && owner == event_id
         {
@@ -313,6 +354,20 @@ impl TemplateStore {
             )
             .optional()?;
         file.map(|f| self.dir.join(f)).ok_or_else(|| TemplateError::UnknownAsset(asset_id.to_string()))
+    }
+
+    /// File and pixel size of an asset of this event.
+    fn sized_asset(&self, asset_id: &str, event_id: i64) -> Result<(PathBuf, (u32, u32)), TemplateError> {
+        let row: Option<(String, u32, u32)> = self
+            .db
+            .conn()
+            .query_row(
+                "SELECT path, width, height FROM template_assets WHERE id = ?1 AND event_id = ?2",
+                params![asset_id, event_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        row.map(|(f, w, h)| (self.dir.join(f), (w, h))).ok_or_else(|| TemplateError::UnknownAsset(asset_id.to_string()))
     }
 
     pub fn asset_data_url(&self, asset_id: &str) -> Result<String, TemplateError> {
@@ -409,10 +464,10 @@ impl TemplateAssets for EventAssets<'_> {
 
     fn image(&self, asset_id: &str, max_w: u32, max_h: u32) -> ComposeResult<Arc<RgbaImage>> {
         let failed = |e: TemplateError| ComposeError::Image(e.to_string());
-        let path = self.store.asset_path(asset_id, Some(self.event_id)).map_err(failed)?;
+        let (path, dimensions) = self.store.sized_asset(asset_id, self.event_id).map_err(failed)?;
         let load = |bytes: Vec<u8>| decode(&bytes).map(|d| d.0);
-        let source = self.store.cached(&path, None, &load).map_err(failed)?;
-        let size = contain(source.dimensions(), (max_w, max_h));
+        // Known from the row, so a cached resize never needs its source decoded.
+        let size = contain(dimensions, (max_w, max_h));
         self.store.cached(&path, Some(size), &load).map_err(failed)
     }
 }
@@ -504,6 +559,36 @@ mod tests {
     }
 
     #[test]
+    fn oversized_sides_are_downscaled_at_import_keeping_alpha_and_format() {
+        let (_d, _db, store) = setup();
+        let wide = png(5000, 100, [0, 255, 0, 128]);
+        let a = store.import_image(1, "w", &wide).unwrap();
+        assert_eq!((a.width, a.height), (4096, 82));
+        let path = store.asset_path(&a.asset_id, Some(1)).unwrap();
+        let stored = image::open(&path).unwrap().to_rgba8();
+        assert_eq!(stored.dimensions(), (4096, 82));
+        assert_eq!(stored.get_pixel(2000, 40).0, [0, 255, 0, 128]);
+        assert_eq!(store.import_image(1, "again", &wide).unwrap(), a, "still deduped by the original content");
+        let tall = encode(RgbImage::from_pixel(10, 8192, Rgb([200, 0, 0])).into(), ImageFormat::Jpeg);
+        let b = store.import_image(1, "t", &tall).unwrap();
+        assert_eq!((b.width, b.height), (5, 4096));
+        let path = store.asset_path(&b.asset_id, Some(1)).unwrap();
+        assert_eq!(image::guess_format(&std::fs::read(path).unwrap()).unwrap(), ImageFormat::Jpeg);
+    }
+
+    #[test]
+    fn a_cached_layer_bitmap_is_served_without_decoding_its_source() {
+        let (_d, _db, store) = setup();
+        let a = store.import_image(1, "a", &png(400, 400, [1, 2, 3, 255])).unwrap();
+        let assets = EventAssets { store: &store, event_id: 1, overlay: None };
+        let first = assets.image(&a.asset_id, 100, 100).unwrap();
+        // As when the source is too large for the cache: only the resized copy stays.
+        lock(&store.cache).entries.retain(|k, _| k.size.is_some());
+        assert_eq!(assets.image(&a.asset_id, 100, 100).unwrap(), first);
+        assert!(lock(&store.cache).entries.keys().all(|k| k.size.is_some()), "the source was decoded again");
+    }
+
+    #[test]
     fn rejects_other_formats_and_oversized_images() {
         let (dir, _db, store) = setup();
         let gif = b"GIF89a\x01\x00\x01\x00\x00\x00\x00;".to_vec();
@@ -518,8 +603,20 @@ mod tests {
     }
 
     #[test]
-    fn save_and_reset_remove_unused_images_but_keep_files_shared_with_another_event() {
-        let (dir, db, store) = setup();
+    fn saving_keeps_unused_images_so_the_editor_can_undo() {
+        let (dir, _db, store) = setup();
+        let logo = store.import_image(1, "l", &png(2, 2, [2, 2, 2, 255])).unwrap();
+        store.save(1, &with_image(&logo.asset_id)).unwrap();
+        store.save(1, &default_template()).unwrap();
+        assert_eq!(files(&dir).len(), 1);
+        // Undo, then save again.
+        store.save(1, &with_image(&logo.asset_id)).unwrap();
+        assert!(store.asset_data_url(&logo.asset_id).is_ok());
+    }
+
+    #[test]
+    fn the_startup_purge_drops_what_no_saved_template_references() {
+        let (dir, _db, store) = setup();
         let shared = png(2, 2, [1, 1, 1, 255]);
         let used = store.import_image(1, "u", &png(2, 2, [2, 2, 2, 255])).unwrap();
         let unused = store.import_image(1, "n", &png(2, 2, [3, 3, 3, 255])).unwrap();
@@ -527,16 +624,26 @@ mod tests {
         let theirs = store.import_image(2, "s", &shared).unwrap();
         assert_eq!(files(&dir).len(), 3, "one file per content");
         store.save(1, &with_image(&used.asset_id)).unwrap();
+        store.save(2, &with_image(&theirs.asset_id)).unwrap();
+        store.purge_unused().unwrap();
         assert!(store.asset_data_url(&used.asset_id).is_ok());
+        assert!(store.asset_data_url(&theirs.asset_id).is_ok(), "shared content stays for its user");
         assert!(store.asset_data_url(&unused.asset_id).is_err());
         assert!(store.asset_data_url(&mine.asset_id).is_err());
-        assert!(store.asset_data_url(&theirs.asset_id).is_ok());
         assert_eq!(files(&dir).len(), 2);
+    }
+
+    #[test]
+    fn reset_and_event_deletion_free_the_files() {
+        let (dir, db, store) = setup();
+        let shared = png(2, 2, [1, 1, 1, 255]);
+        store.import_image(1, "a", &png(2, 2, [2, 2, 2, 255])).unwrap();
+        store.import_image(1, "s", &shared).unwrap();
+        store.import_image(2, "s", &shared).unwrap();
         store.reset(1).unwrap();
-        assert_eq!(files(&dir).len(), 1);
-        // Files of deleted events are swept by the next save or reset.
+        assert_eq!(files(&dir).len(), 1, "the shared file stays");
         db.conn().execute("DELETE FROM events WHERE id = 2", []).unwrap();
-        store.reset(1).unwrap();
+        store.sweep_files().unwrap();
         assert!(files(&dir).is_empty());
     }
 

@@ -43,11 +43,16 @@ export function useBooth(settings: BoothSettings, slots: number, deviceId: strin
   useEffect(() => {
     const deps: ControllerDeps = {
       now: () => Date.now(),
-      capture: async () => (await capturePhoto({ deviceId: live.current.deviceId })).id,
+      capture: async (session) => {
+        const sessionId = await trackerRef.current?.sessionId(session);
+        return (await capturePhoto({ deviceId: live.current.deviceId, sessionId })).id;
+      },
       compose: async (captureIds) =>
         (await composeStrip({ layoutId: live.current.settings.layoutId, captureIds })).id,
-      recordClip: (kind, seconds, onProgress, onQueued) =>
-        runClip({ kind, seconds, mirror: live.current.settings.mirrorPreview }, onProgress, onQueued),
+      recordClip: async (kind, seconds, onProgress, onQueued, session) => {
+        const sessionId = await trackerRef.current?.sessionId(session);
+        return runClip({ kind, seconds, sessionId, mirror: live.current.settings.mirrorPreview }, onProgress, onQueued);
+      },
       cancelClip: (jobId) => cancelMediaJob(jobId),
       sessionVideo: tauriSessionVideo(cancelMediaJob, {
         recording: (session, on) => send({ type: "videoRecording", session, on }),
