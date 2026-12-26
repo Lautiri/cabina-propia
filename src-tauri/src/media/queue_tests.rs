@@ -594,6 +594,113 @@ fn app_exit_kills_unfinished_session_videos_and_removes_their_files() {
     }
 }
 
+/// The same database and media folder as a new run of the app.
+fn restart(f: &Fx) -> Arc<MediaQueue> {
+    let config = MediaConfig::new(f.dir.path().to_path_buf());
+    Arc::new(MediaQueue::new(f.db.clone(), f.enc.clone(), f.source.clone(), f.up.clone(), f.disk.clone(), f.killer.clone(), f.clock.clone(), config))
+}
+
+fn part_file(f: &Fx, id: i64) -> std::path::PathBuf {
+    f.dir.path().join("tmp").join(format!("job_{id}")).join("session.part.mp4")
+}
+
+fn finished_take(f: &Fx) -> i64 {
+    let id = f.q.start_session_video(Some(1), None).unwrap();
+    camera_frames(&f.source, 3);
+    f.q.finish_session_video(id).unwrap();
+    id
+}
+
+fn assert_finished_and_uploaded(f: &Fx, q: &MediaQueue, id: i64) {
+    let job = q.get(id).unwrap();
+    assert_eq!(job.state, JobState::Done, "{:?}", job.last_error);
+    let out = &job.outputs[0];
+    assert_eq!((out.width, out.height), (64, 36));
+    assert!(out.path.ends_with(&format!("session_{id}.mp4")) && out.upload_id.is_some() && out.duration_ms > 0, "{out:?}");
+    assert_eq!(f.up.session_videos.lock().unwrap().len(), 1);
+    assert!(!part_file(f, id).exists(), "scratch is cleaned");
+}
+
+#[test]
+fn an_accepted_take_survives_app_exit_and_is_finished_at_the_next_start() {
+    let f = fx(vec![Behavior::Ok { bytes: 500 }]);
+    let id = finished_take(&f);
+    f.q.release_session_video(id).unwrap();
+    f.q.shutdown_sessions();
+    assert_eq!(f.enc.kills.load(Ordering::SeqCst), 0, "ffmpeg is left to close its file");
+    assert!(part_file(&f, id).is_file());
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Idle, "a closing app starts nothing");
+
+    let next = restart(&f);
+    next.recover().unwrap();
+    assert_eq!(next.tick().unwrap(), TickOutcome::Done { job_id: id });
+    assert_finished_and_uploaded(&f, &next, id);
+}
+
+#[test]
+fn an_accepted_take_survives_a_crash() {
+    let f = fx(vec![Behavior::Ok { bytes: 500 }]);
+    let id = finished_take(&f);
+    f.q.release_session_video(id).unwrap();
+    // What ffmpeg had already written when the app died.
+    std::fs::write(part_file(&f, id), [1u8; 64]).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+
+    let next = restart(&f);
+    next.recover().unwrap();
+    assert_eq!(next.get(id).unwrap().state, JobState::Queued);
+    assert_eq!(next.tick().unwrap(), TickOutcome::Done { job_id: id });
+    assert_finished_and_uploaded(&f, &next, id);
+}
+
+#[test]
+fn a_crash_discards_takes_never_accepted_and_accepted_ones_with_nothing_on_disk() {
+    let f = fx(vec![Behavior::Ok { bytes: 500 }]);
+    let rejected = finished_take(&f);
+    std::fs::write(part_file(&f, rejected), [1u8; 64]).unwrap();
+    let empty = finished_take(&f);
+    f.q.release_session_video(empty).unwrap();
+    let _ = std::fs::remove_file(part_file(&f, empty));
+
+    let next = restart(&f);
+    next.recover().unwrap();
+    for id in [rejected, empty] {
+        assert_eq!(next.get(id).unwrap().state, JobState::Failed);
+        assert!(!f.dir.path().join("tmp").join(format!("job_{id}")).exists());
+    }
+    assert!(f.up.session_videos.lock().unwrap().is_empty());
+}
+
+#[test]
+fn an_accepted_take_already_encoded_is_handed_to_the_uploader_once_after_a_restart() {
+    let f = fx(vec![Behavior::Ok { bytes: 500 }]);
+    let id = finished_take(&f);
+    assert_eq!(f.q.tick().unwrap(), TickOutcome::Done { job_id: id });
+    // The app died between storing the acceptance and queueing the upload.
+    f.db.conn().execute("UPDATE media_jobs SET accepted=1 WHERE id=?1", [id]).unwrap();
+
+    let next = restart(&f);
+    next.recover().unwrap();
+    next.hand_off_accepted().unwrap();
+    next.hand_off_accepted().unwrap();
+    assert!(next.get(id).unwrap().outputs[0].upload_id.is_some());
+    assert_eq!(f.up.session_videos.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_crash_after_the_file_was_registered_does_not_encode_it_twice() {
+    let f = fx(vec![Behavior::Ok { bytes: 500 }]);
+    let id = finished_take(&f);
+    f.q.release_session_video(id).unwrap();
+    f.q.tick().unwrap();
+    f.db.conn().execute("UPDATE media_jobs SET state='encoding' WHERE id=?1", [id]).unwrap();
+
+    let next = restart(&f);
+    next.recover().unwrap();
+    assert_eq!(next.get(id).unwrap().state, JobState::Done);
+    assert_eq!(next.get(id).unwrap().outputs.len(), 1);
+}
+
 #[test]
 fn a_session_video_without_frames_fails_and_enqueue_refuses_the_kind() {
     let f = fx(vec![Behavior::Ok { bytes: 500 }]);
@@ -699,5 +806,73 @@ fn media_real() {
             assert!(len > 0, "{} is empty", o.path);
             eprintln!("media_real: {:?} -> {} ({} bytes, {}x{})", nj.kind, o.path, len, o.width, o.height);
         }
+    }
+}
+
+/// Real ffmpeg: an accepted take stays readable after a normal app exit and after ffmpeg is killed mid-recording.
+/// Run on demand: `cargo test -- --ignored session_video_recovery_real`.
+#[test]
+#[ignore = "needs ffmpeg on PATH"]
+fn session_video_recovery_real() {
+    use crate::media::locate::locate_system;
+    use crate::media::process::FfmpegEncoder;
+    use crate::printing::queue::SystemClock;
+
+    let exe = locate_system(None).expect("ffmpeg must be on PATH for this test").path;
+    let probe = exe.with_file_name("ffprobe");
+    let resolver: crate::media::process::FfmpegResolver = Arc::new(move || Some(exe.clone()));
+    let db = Db::open_in_memory().unwrap();
+    db.conn().execute("INSERT INTO events (name, layout_id) VALUES ('Real', 'l')", []).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let source = FakeSource::new();
+    let app = || {
+        MediaQueue::new(
+            db.clone(),
+            Arc::new(FfmpegEncoder::new(resolver.clone())),
+            source.clone(),
+            Arc::new(FakeUploader::with_db(db.clone())),
+            FakeDisk::with_free(500 * 1024 * 1024 * 1024),
+            Arc::new(FakeKiller::default()),
+            Arc::new(SystemClock),
+            MediaConfig::new(dir.path().to_path_buf()),
+        )
+    };
+    for kill in [false, true] {
+        let q = app();
+        let id = q.start_session_video(Some(1), None).unwrap();
+        let tap = source.session_tap.lock().unwrap().clone().unwrap();
+        for i in 0..90u32 {
+            tap.on_frame(&crate::capture::fake::FakeCamera::render(1280, 720, i as u8));
+            std::thread::sleep(Duration::from_millis(33));
+        }
+        if kill {
+            std::thread::sleep(Duration::from_millis(500));
+            let pid: i64 = db.conn().query_row("SELECT pid FROM media_jobs WHERE id=?1", [id], |r| r.get(0)).unwrap();
+            let status = if cfg!(windows) {
+                std::process::Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).status()
+            } else {
+                std::process::Command::new("kill").args(["-9", &pid.to_string()]).status()
+            };
+            assert!(status.unwrap().success());
+            q.release_session_video(id).unwrap();
+        } else {
+            q.finish_session_video(id).unwrap();
+            q.release_session_video(id).unwrap();
+            let exit = Instant::now();
+            q.shutdown_sessions();
+            eprintln!("session_video_recovery_real: exit waited {:?}", exit.elapsed());
+        }
+        let next = app();
+        next.recover().unwrap();
+        assert_eq!(next.tick().unwrap(), TickOutcome::Done { job_id: id }, "{:?}", next.get(id).unwrap().last_error);
+        let out = next.get(id).unwrap().outputs.remove(0);
+        let info = std::process::Command::new(&probe)
+            .args(["-v", "error", "-show_entries", "stream=codec_name,width,height,nb_frames:format=duration", "-of", "compact"])
+            .arg(&out.path)
+            .output()
+            .unwrap();
+        let info = String::from_utf8_lossy(&info.stdout).into_owned();
+        eprintln!("session_video_recovery_real: kill={kill}, {} ms reported, {info}", out.duration_ms);
+        assert!(info.contains("h264") && out.duration_ms >= 1000, "{info}");
     }
 }

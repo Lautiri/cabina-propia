@@ -179,6 +179,8 @@ impl EncodeProc for FfmpegProc {
             std::thread::sleep(Duration::from_millis(40));
         };
         self.reap();
+        // The readers are done, so this is the final position, even of a run too short to have been polled.
+        progress(self.elapsed_ms.load(Ordering::SeqCst));
         if status.success() {
             Ok(())
         } else {

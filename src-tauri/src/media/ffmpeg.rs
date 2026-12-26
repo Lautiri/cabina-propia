@@ -133,11 +133,27 @@ pub fn build_video_args(p: &VideoParams, output: &Path) -> Vec<String> {
     a
 }
 
-/// The session video encodes while photos are being taken, so ffmpeg is held to two threads.
+/// The session video encodes while photos are being taken, so ffmpeg is held to two threads. It writes a
+/// fragmented MP4, flushed once a second: a plain one is unreadable unless ffmpeg gets to close it.
 pub fn build_session_args(p: &VideoParams, output: &Path) -> Vec<String> {
     let mut a = build_video_args(p, output);
+    if let Some(i) = a.iter().position(|x| x == "+faststart") {
+        a[i] = "+frag_keyframe+empty_moov+default_base_moof".into();
+        let gop = p.fps.to_string();
+        a.splice(i + 1..i + 1, ["-g".to_string(), gop, "-flush_packets".to_string(), "1".to_string()]);
+    }
     let at = a.iter().position(|x| x == "-c:v").unwrap_or(a.len());
     a.splice(at..at, ["-threads".to_string(), "2".to_string()]);
+    a
+}
+
+/// Copies the streams of a (possibly cut off) recording into a regular MP4; nothing is encoded again.
+pub fn build_remux_args(input: &Path, output: &Path) -> Vec<String> {
+    let mut a = Vec::new();
+    push_all(&mut a, &QUIET);
+    push_all(&mut a, &["-i", &path_str(input), "-c", "copy", "-movflags", "+faststart"]);
+    push_all(&mut a, &PROGRESS);
+    a.push(path_str(output));
     a
 }
 
@@ -297,6 +313,29 @@ pub fn parse_progress_line(line: &str) -> Option<u64> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn the_session_recording_is_a_fragmented_mp4_and_the_remux_copies_it() {
+        let p = VideoParams {
+            in_width: 64,
+            in_height: 36,
+            fps: 15,
+            crf: 23,
+            preset: "veryfast".into(),
+            max_width: 1280,
+            max_height: 720,
+            mirror: false,
+            slow_motion: None,
+            overlay: None,
+            audio_device: None,
+            seconds: 10,
+        };
+        let line = build_session_args(&p, Path::new("a.part.mp4")).join(" ");
+        assert!(line.contains("-movflags +frag_keyframe+empty_moov+default_base_moof -g 15 -flush_packets 1"), "{line}");
+        assert!(!line.contains("faststart"), "{line}");
+        let line = build_remux_args(Path::new("a.part.mp4"), Path::new("a.mp4")).join(" ");
+        assert!(line.contains("-i a.part.mp4 -c copy -movflags +faststart") && line.ends_with(" a.mp4"), "{line}");
+    }
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()

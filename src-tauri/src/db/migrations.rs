@@ -355,6 +355,13 @@ CREATE INDEX idx_media_event ON media(event_id, created_at);
 // The link the platform may return for all the files of one guest session.
 r#"
 ALTER TABLE uploads ADD COLUMN session_share_url TEXT;
+"#,
+// The guest's acceptance of a session video must survive a restart: `accepted` is set when they keep the take,
+// `handed_off` once its file was given to the upload queue. The partial index holds only the few pending ones.
+r#"
+ALTER TABLE media_jobs ADD COLUMN accepted INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE media_jobs ADD COLUMN handed_off INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX idx_media_jobs_handoff ON media_jobs(id) WHERE accepted = 1 AND handed_off = 0;
 "#];
 
 pub fn schema_version(conn: &Connection) -> Result<u32, DbError> {
@@ -439,6 +446,16 @@ mod tests {
         conn.prepare("SELECT id, event_id, job_id, kind, path, width, height, duration_ms, size, upload_id, created_at FROM media").unwrap();
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM events"), 1);
         assert!(conn.execute("INSERT INTO media_jobs (kind, spec) VALUES ('mp3', '{}')", []).is_err(), "kind is constrained");
+    }
+
+    #[test]
+    fn version_12_adds_session_video_acceptance_to_existing_jobs_as_not_accepted() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        run_migrations_to(&mut conn, 11).unwrap();
+        conn.execute("INSERT INTO media_jobs (kind, spec) VALUES ('session', '{}')", []).unwrap();
+        run_migrations_to(&mut conn, 12).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), 12);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM media_jobs WHERE accepted=0 AND handed_off=0"), 1);
     }
 
     #[test]

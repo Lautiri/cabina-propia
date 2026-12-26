@@ -27,6 +27,8 @@ pub const SESSION_MAX_HEIGHT: u32 = 720;
 const QUEUE: usize = 4;
 
 type Timed = (Frame, Instant);
+/// Told the ffmpeg process id and the frame size once the recording really starts.
+pub type OnSpawn = Box<dyn Fn(Option<u32>, (u32, u32)) + Send>;
 
 struct FeedState {
     next_due: Option<Instant>,
@@ -97,7 +99,7 @@ impl SessionRecorder {
         encoder: Arc<dyn MediaEncoder>,
         settings: MediaSettings,
         out: PathBuf,
-        on_pid: Box<dyn Fn(Option<u32>) + Send>,
+        on_spawn: OnSpawn,
     ) -> Result<Self, MediaError> {
         let (tx, rx) = mpsc::sync_channel(QUEUE);
         let queued = Arc::new(AtomicUsize::new(0));
@@ -110,7 +112,7 @@ impl SessionRecorder {
         let writer = {
             let (feed, abort) = (feed.clone(), abort.clone());
             std::thread::Builder::new().name("session-video".into()).spawn(move || {
-                let recording = write_frames(&rx, encoder.as_ref(), &settings, &out, &queued, &abort, on_pid);
+                let recording = write_frames(&rx, encoder.as_ref(), &settings, &out, &queued, &abort, on_spawn);
                 feed.close();
                 recording
             })?
@@ -181,7 +183,7 @@ fn write_frames(
     out: &std::path::Path,
     queued: &AtomicUsize,
     abort: &AtomicBool,
-    on_pid: Box<dyn Fn(Option<u32>) + Send>,
+    on_spawn: OnSpawn,
 ) -> Recording {
     let cap = SESSION_FPS * SESSION_MAX_SECONDS;
     let mut rec = Recording { proc: None, frames: 0, size: (0, 0), error: None };
@@ -195,7 +197,7 @@ fn write_frames(
             let args = ffmpeg::build_session_args(&video_params(st, frame.width, frame.height), out);
             match encoder.spawn(args, true) {
                 Ok(p) => {
-                    on_pid(p.pid());
+                    on_spawn(p.pid(), (frame.width, frame.height));
                     rec.proc = Some(p);
                     rec.size = (frame.width, frame.height);
                 }
@@ -240,7 +242,7 @@ mod tests {
     use crate::media::fake::FakeEncoder;
 
     fn start(encoder: Arc<dyn MediaEncoder>) -> SessionRecorder {
-        SessionRecorder::start(encoder, MediaSettings::default(), PathBuf::from("out.mp4"), Box::new(|_| {})).unwrap()
+        SessionRecorder::start(encoder, MediaSettings::default(), PathBuf::from("out.mp4"), Box::new(|_, _| {})).unwrap()
     }
 
     fn feed_at(r: &SessionRecorder, millis: &[u64]) {

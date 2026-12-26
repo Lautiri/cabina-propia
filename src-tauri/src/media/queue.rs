@@ -30,6 +30,10 @@ use crate::uploads::UploadKind;
 const MB: u64 = 1024 * 1024;
 const FRAME_JPEG_QUALITY: u8 = 92;
 const SESSION_FILE: &str = "session.mp4";
+/// What ffmpeg records into; it stays readable if the app (or ffmpeg) dies before closing it.
+const SESSION_PART: &str = "session.part.mp4";
+/// Longest app exit waits for ffmpeg to close accepted recordings; past it they are recovered as they are.
+const EXIT_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -147,6 +151,9 @@ struct JobSpec {
     seconds: u32,
     mirror: bool,
     settings: MediaSettings,
+    /// Frame size of a session video, stored so that an interrupted one can still be finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    frame_size: Option<(u32, u32)>,
 }
 
 const JOB_COLS: &str = "id, event_id, session_id, kind, state, phase, progress, last_error, enqueued_at, encode_ms";
@@ -193,9 +200,10 @@ pub struct MediaQueue {
     active: Mutex<Option<(i64, Arc<AtomicBool>)>>,
     wake: (Mutex<bool>, Condvar),
     sessions: Mutex<Sessions>,
-    /// Session-video jobs whose guest accepted them; only these are ever uploaded. Kept in memory: a restart
-    /// fails every unfinished job anyway. The lock also keeps the worker and a release from enqueueing twice.
-    released: Mutex<std::collections::HashSet<i64>>,
+    /// Keeps the worker and a release from handing the same session video to the uploader twice.
+    hand_off_lock: Mutex<()>,
+    /// Set on app exit: nothing new may start.
+    closing: AtomicBool,
 }
 
 /// Percent of the recording done, reported to `on_progress` only when it changes.
@@ -241,7 +249,8 @@ impl MediaQueue {
             active: Mutex::new(None),
             wake: (Mutex::new(false), Condvar::new()),
             sessions: Mutex::default(),
-            released: Mutex::default(),
+            hand_off_lock: Mutex::default(),
+            closing: AtomicBool::new(false),
         }
     }
 
@@ -310,7 +319,7 @@ impl MediaQueue {
             ClipKind::Session => return Err(MediaError::Invalid("the session video is started with start_session_video".into())),
         };
         self.check_disk(&st)?;
-        let spec = serde_json::to_string(&JobSpec { seconds, mirror: new.mirror, settings: st }).map_err(|e| MediaError::Invalid(e.to_string()))?;
+        let spec = serde_json::to_string(&JobSpec { seconds, mirror: new.mirror, settings: st, frame_size: None }).map_err(|e| MediaError::Invalid(e.to_string()))?;
         let id = {
             let conn = self.db.conn();
             conn.execute(
@@ -350,7 +359,7 @@ impl MediaQueue {
         if let Some(id) = stale {
             self.cancel(id)?;
         }
-        let spec = JobSpec { seconds: SESSION_MAX_SECONDS, mirror: false, settings: st.clone() };
+        let spec = JobSpec { seconds: SESSION_MAX_SECONDS, mirror: false, settings: st.clone(), frame_size: None };
         let spec = serde_json::to_string(&spec).map_err(|e| MediaError::Invalid(e.to_string()))?;
         let id = {
             let mut sessions = self.sessions();
@@ -366,10 +375,13 @@ impl MediaQueue {
             let tmp = self.job_tmp(id);
             std::fs::create_dir_all(&tmp)?;
             let db = self.db.clone();
-            let on_pid = Box::new(move |pid: Option<u32>| {
-                let _ = db.conn().execute("UPDATE media_jobs SET pid=?2 WHERE id=?1", params![id, pid.map(i64::from)]);
+            let on_spawn = Box::new(move |pid: Option<u32>, (w, h): (u32, u32)| {
+                let _ = db.conn().execute(
+                    "UPDATE media_jobs SET pid=?2, spec=json_set(spec, '$.frame_size', json_array(?3, ?4)) WHERE id=?1",
+                    params![id, pid.map(i64::from), w, h],
+                );
             });
-            let recorder = SessionRecorder::start(self.encoder.clone(), st, tmp.join(SESSION_FILE), on_pid)?;
+            let recorder = SessionRecorder::start(self.encoder.clone(), st, tmp.join(SESSION_PART), on_spawn)?;
             self.source.tap_session(Some(recorder.tap()));
             sessions.live = Some((id, recorder));
             id
@@ -403,30 +415,50 @@ impl MediaQueue {
         if job.kind != ClipKind::Session.as_str() {
             return Err(MediaError::Invalid("only a session video is released".into()));
         }
-        self.released.lock().unwrap_or_else(|p| p.into_inner()).insert(id);
-        if self.upload_released(id)? {
+        self.db.conn().execute("UPDATE media_jobs SET accepted=1 WHERE id=?1", [id])?;
+        if self.hand_off(id)? {
             self.emit_job(id);
         }
         self.get(id)
     }
 
-    /// Hands the files of a released job that are not queued yet to the upload queue.
-    fn upload_released(&self, id: i64) -> Result<bool, MediaError> {
-        let released = self.released.lock().unwrap_or_else(|p| p.into_inner());
-        if !released.contains(&id) {
-            return Ok(false);
+    fn is_accepted(&self, id: i64) -> Result<bool, MediaError> {
+        Ok(self.db.conn().query_row("SELECT accepted FROM media_jobs WHERE id=?1", [id], |r| r.get(0))?)
+    }
+
+    /// Hands over accepted session videos whose upload a previous run never got to queue.
+    pub fn hand_off_accepted(&self) -> Result<(), MediaError> {
+        let ids: Vec<i64> = {
+            let conn = self.db.conn();
+            let rows = conn
+                .prepare("SELECT id FROM media_jobs WHERE accepted=1 AND handed_off=0 AND state='done'")?
+                .query_map([], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            rows
+        };
+        for id in ids {
+            self.hand_off(id)?;
         }
+        Ok(())
+    }
+
+    /// Gives the files of an accepted job to the upload queue, once. Does nothing before they are registered.
+    fn hand_off(&self, id: i64) -> Result<bool, MediaError> {
+        let _once = self.hand_off_lock.lock().unwrap_or_else(|p| p.into_inner());
         let pending: Vec<(i64, i64, Option<i64>, String)> = {
             let conn = self.db.conn();
             let rows = conn
                 .prepare(
                     "SELECT m.id, m.event_id, j.session_id, m.path FROM media m JOIN media_jobs j ON j.id = m.job_id
-                     WHERE m.job_id=?1 AND m.upload_id IS NULL AND m.event_id IS NOT NULL",
+                     WHERE m.job_id=?1 AND j.accepted=1 AND j.handed_off=0 AND m.upload_id IS NULL AND m.event_id IS NOT NULL",
                 )?
                 .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
                 .collect::<Result<_, _>>()?;
             rows
         };
+        if pending.is_empty() {
+            return Ok(false);
+        }
         let mut queued = false;
         for (media_id, event_id, session_id, path) in pending {
             if let Some(upload_id) = self.uploader.enqueue_session_video(event_id, &path, session_id) {
@@ -434,6 +466,8 @@ impl MediaQueue {
                 queued = true;
             }
         }
+        // Also when declined by the event's upload policy: it is not asked again.
+        self.db.conn().execute("UPDATE media_jobs SET handed_off=1 WHERE id=?1", [id])?;
         Ok(queued)
     }
 
@@ -458,44 +492,72 @@ impl MediaQueue {
         Ok(())
     }
 
-    /// App exit: no ffmpeg process or scratch file of a session video may outlive the app.
+    /// App exit: takes the guest never accepted are deleted. Accepted ones get a short, shared grace period to
+    /// close their file and stay queued for the next start.
     pub fn shutdown_sessions(&self) {
+        self.closing.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + EXIT_WAIT;
         let ids: Vec<i64> = {
             let sessions = self.sessions();
             sessions.live.iter().map(|(id, _)| *id).chain(sessions.finishing.keys().copied()).collect()
         };
         for id in ids {
-            if let Some(recorder) = self.take_session(id)
-                && let Err(e) = self.discard_session(id, recorder, JobState::Failed, Some("interrupted: the app was closed"))
-            {
+            let Some(recorder) = self.take_session(id) else { continue };
+            if self.is_accepted(id).unwrap_or(false) {
+                if let Some(mut proc) = recorder.wait().proc {
+                    // Kills it on timeout; what was flushed by then is still readable.
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    let _ = proc.wait(left, &AtomicBool::new(false), &mut |_| {});
+                }
+            } else if let Err(e) = self.discard_session(id, recorder, JobState::Failed, Some("interrupted: the app was closed")) {
                 eprintln!("could not discard session video {id}: {e}");
             }
         }
     }
 
+    /// Turns the recording into the final file. After a restart there is no recorder, only what ffmpeg wrote;
+    /// that is used when the guest had accepted the take.
     fn run_session(&self, id: i64, spec: &JobSpec, tmp: &Path, cancel: &AtomicBool) -> Result<Vec<Produced>, MediaError> {
+        let part = tmp.join(SESSION_PART);
         let recorder = self.sessions().finishing.remove(&id);
-        let Some(recorder) = recorder else {
-            let cancelled = cancel.load(Ordering::SeqCst) || self.get(id)?.state == JobState::Cancelled;
-            return Err(if cancelled { MediaError::Cancelled } else { MediaError::Encoder("the session recording was interrupted".into()) });
-        };
-        self.set_phase(id, "processing");
-        let mut rec = recorder.wait();
-        if let Some(e) = rec.error.take() {
-            if let Some(mut p) = rec.proc.take() {
-                p.kill();
+        let (size, recorded_ms) = match recorder {
+            Some(recorder) => {
+                self.set_phase(id, "processing");
+                let mut rec = recorder.wait();
+                if let Some(e) = rec.error.take() {
+                    if let Some(mut p) = rec.proc.take() {
+                        p.kill();
+                    }
+                    return Err(e);
+                }
+                let Some(mut proc) = rec.proc.take() else {
+                    return Err(MediaError::Encoder("no frames were recorded".into()));
+                };
+                let duration_ms = u64::from(rec.frames) * 1000 / u64::from(SESSION_FPS);
+                let waited = self.wait_proc(id, proc.as_mut(), self.timeout(spec), cancel, duration_ms);
+                self.set_pid(id, None);
+                waited?;
+                (Some(rec.size), Some(duration_ms))
             }
-            return Err(e);
-        }
-        let Some(mut proc) = rec.proc.take() else {
-            return Err(MediaError::Encoder("no frames were recorded".into()));
+            None if cancel.load(Ordering::SeqCst) || self.get(id)?.state == JobState::Cancelled => return Err(MediaError::Cancelled),
+            None if self.is_accepted(id)? && part.is_file() => {
+                self.set_phase(id, "processing");
+                (spec.frame_size, None)
+            }
+            None => return Err(MediaError::Encoder("the session recording was interrupted".into())),
         };
-        let duration_ms = u64::from(rec.frames) * 1000 / u64::from(SESSION_FPS);
-        let waited = self.wait_proc(id, proc.as_mut(), self.timeout(spec), cancel, duration_ms);
+        let Some((width, height)) = size else {
+            return Err(MediaError::Encoder("the session recording was interrupted".into()));
+        };
+        let out = tmp.join(SESSION_FILE);
+        let mut proc = self.encoder.spawn(ffmpeg::build_remux_args(&part, &out), false)?;
+        self.set_pid(id, proc.pid());
+        let mut copied_ms = 0;
+        let waited = proc.wait(self.timeout(spec), cancel, &mut |ms| copied_ms = ms);
         self.set_pid(id, None);
         waited?;
-        let (width, height) = session::output_size(&spec.settings, rec.size.0, rec.size.1);
-        Ok(vec![Produced { kind: "video", path: tmp.join(SESSION_FILE), width, height, duration_ms }])
+        let (width, height) = session::output_size(&spec.settings, width, height);
+        Ok(vec![Produced { kind: "video", path: out, width, height, duration_ms: recorded_ms.unwrap_or(copied_ms) }])
     }
 
     pub fn get(&self, id: i64) -> Result<MediaJob, MediaError> {
@@ -580,28 +642,50 @@ impl MediaQueue {
         }
     }
 
-    /// A crash leaves jobs that can never finish (the guest is gone): kill orphan ffmpeg processes, fail the
-    /// jobs, and delete scratch files.
+    /// Cleans up after a run that ended with work pending: orphan ffmpeg processes are killed and interrupted
+    /// jobs fail (the guest is gone), except accepted session videos with a recording on disk, which are queued
+    /// again. All other scratch files are deleted.
     pub fn recover(&self) -> Result<usize, MediaError> {
-        let stale: Vec<(i64, Option<i64>)> = {
+        let stale: Vec<(i64, Option<i64>, bool, bool)> = {
             let conn = self.db.conn();
             let rows = conn
-                .prepare("SELECT id, pid FROM media_jobs WHERE state IN ('queued', 'encoding')")?
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .prepare(
+                    "SELECT id, pid, accepted, EXISTS(SELECT 1 FROM media WHERE job_id = media_jobs.id)
+                     FROM media_jobs WHERE state IN ('queued', 'encoding')",
+                )?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
                 .collect::<Result<_, _>>()?;
             rows
         };
-        for (id, pid) in &stale {
+        let mut keep = std::collections::HashSet::new();
+        for &(id, pid, accepted, registered) in &stale {
             if let Some(pid) = pid.and_then(|p| u32::try_from(p).ok()) {
                 self.killer.kill(pid);
             }
+            let (state, error) = if accepted && registered {
+                ("done", None)
+            } else if accepted && self.job_tmp(id).join(SESSION_PART).is_file() {
+                keep.insert(self.job_tmp(id));
+                ("queued", None)
+            } else {
+                ("failed", Some("interrupted by a restart"))
+            };
             self.db.conn().execute(
-                "UPDATE media_jobs SET state='failed', phase=NULL, pid=NULL, last_error='interrupted by a restart', finished_at=?2, updated_at=datetime('now') WHERE id=?1",
-                params![id, self.clock.now_ms()],
+                "UPDATE media_jobs SET state=?2, phase=NULL, pid=NULL, last_error=?3,
+                     finished_at=CASE ?2 WHEN 'queued' THEN NULL ELSE ?4 END, updated_at=datetime('now') WHERE id=?1",
+                params![id, state, error, self.clock.now_ms()],
             )?;
         }
-        // Scratch space is only ever needed by a running job, and none is running yet.
-        let _ = std::fs::remove_dir_all(self.tmp_root());
+        // Nothing is running yet, so the rest of the scratch space has no owner.
+        for entry in std::fs::read_dir(self.tmp_root()).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if !keep.contains(&path) {
+                let _ = std::fs::remove_dir_all(&path).or_else(|_| std::fs::remove_file(&path));
+            }
+        }
+        if keep.is_empty() {
+            let _ = std::fs::remove_dir(self.tmp_root());
+        }
         Ok(stale.len())
     }
 
@@ -640,6 +724,9 @@ impl MediaQueue {
 
     /// Runs the oldest queued job to completion.
     pub fn tick(&self) -> Result<TickOutcome, MediaError> {
+        if self.closing.load(Ordering::SeqCst) {
+            return Ok(TickOutcome::Idle);
+        }
         let next: Option<(i64, String, String)> = self
             .db
             .conn()
@@ -929,7 +1016,7 @@ impl MediaQueue {
             }
         }
         if kind == ClipKind::Session {
-            self.upload_released(id)?;
+            self.hand_off(id)?;
         }
         Ok(())
     }
@@ -1073,6 +1160,9 @@ impl Drop for MediaWorker {
 }
 
 fn worker_loop(queue: &MediaQueue, stop: &AtomicBool) {
+    if let Err(e) = queue.hand_off_accepted() {
+        eprintln!("accepted session videos not queued for upload: {e}");
+    }
     while !stop.load(Ordering::SeqCst) {
         match queue.tick() {
             Ok(TickOutcome::Idle) => {}
