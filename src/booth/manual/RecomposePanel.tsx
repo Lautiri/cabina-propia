@@ -4,6 +4,7 @@ import type { TFunction } from "../../lib/booth/i18n";
 import { listAlternatives, listVersions, recompose, retakeCapture, type CaptureRef, type Grading, type VersionInfo } from "../../lib/manual/api";
 import type { GalleryItem } from "../../lib/manual/gallery";
 import type { LayoutInfo } from "../../lib/compositor";
+import { effectivePhotoCount } from "../../lib/booth/templateApi";
 import Thumb from "./Thumb";
 
 interface Props {
@@ -27,7 +28,21 @@ export default function RecomposePanel({ t, item, layouts, deviceId, onClose, on
   const [grading, setGrading] = useState<Grading>(IDENTITY);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const slots = layouts.find((l) => l.id === layoutId)?.photo_count ?? 3;
+  const [counted, setCounted] = useState<{ layoutId: string; photos: number } | null>(null);
+  // The event of the strip being recomposed decides, not the active one; the layout count stands in meanwhile.
+  const slots = counted?.layoutId === layoutId ? counted.photos : (layouts.find((l) => l.id === layoutId)?.photo_count ?? 3);
+  const selected = Math.min(slot, slots - 1);
+
+  useEffect(() => {
+    let alive = true;
+    effectivePhotoCount(item.eventId, layoutId).then(
+      (photos) => alive && setCounted({ layoutId, photos }),
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [item.eventId, layoutId]);
 
   useEffect(() => {
     void listAlternatives(item.id).then(setAlts, (e) => setError(String(e)));
@@ -41,7 +56,10 @@ export default function RecomposePanel({ t, item, layouts, deviceId, onClose, on
       const changedGrading = JSON.stringify(grading) !== JSON.stringify(IDENTITY);
       await recompose(item.id, {
         layoutId: layoutId !== item.layoutId ? layoutId : undefined,
-        swaps: Object.entries(swaps).map(([s, captureId]) => ({ slot: Number(s), captureId })),
+        // A slot picked under another layout may not exist in this one.
+        swaps: Object.entries(swaps)
+          .map(([s, captureId]) => ({ slot: Number(s), captureId }))
+          .filter((s) => s.slot < slots),
         grading: changedGrading ? grading : undefined,
       });
       onDone();
@@ -55,7 +73,7 @@ export default function RecomposePanel({ t, item, layouts, deviceId, onClose, on
     try {
       const c = await retakeCapture(item.id, deviceId);
       setAlts((a) => [...a, c]);
-      setSwaps((s) => ({ ...s, [slot]: c.id }));
+      setSwaps((s) => ({ ...s, [selected]: c.id }));
     } catch (e) {
       setError(String(e));
     }
@@ -93,7 +111,7 @@ export default function RecomposePanel({ t, item, layouts, deviceId, onClose, on
         </div>
         <div className="man-row">
           {Array.from({ length: slots }, (_, i) => (
-            <Pill key={i} className={slot === i ? "man-on" : ""} onClick={() => setSlot(i)}>
+            <Pill key={i} className={selected === i ? "man-on" : ""} onClick={() => setSlot(i)}>
               {t("manualSlot", { n: i + 1 })}
               {swaps[i] ? " *" : ""}
             </Pill>
@@ -105,7 +123,7 @@ export default function RecomposePanel({ t, item, layouts, deviceId, onClose, on
         <p>{t("manualPickPhoto")}</p>
         <div className="man-alts">
           {alts.map((c) => (
-            <button key={c.id} type="button" className={`man-alt${swaps[slot] === c.id ? " man-on" : ""}`} onClick={() => setSwaps({ ...swaps, [slot]: c.id })}>
+            <button key={c.id} type="button" className={`man-alt${swaps[selected] === c.id ? " man-on" : ""}`} onClick={() => setSwaps({ ...swaps, [selected]: c.id })}>
               <Thumb path={c.path} alt={`#${c.id}`} />
             </button>
           ))}

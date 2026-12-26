@@ -1,14 +1,16 @@
 //! Print template commands. Thin: everything runs on a blocking worker (decoding, rendering, files).
 
 use image::{Rgb, RgbImage};
-use tauri::ipc::Response;
+use percent_encoding::percent_decode_str;
+use tauri::http::HeaderMap;
+use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::State;
 
 use super::CommandError;
 use crate::compositor::grading::Grading;
 use crate::compositor::render::{encode_sized, Photo};
 use crate::compositor::template::{TemplateDoc, TemplateFont};
-use crate::compositor::template_store::{AssetInfo, EventTemplate, TemplateError};
+use crate::compositor::template_store::{AssetInfo, EventTemplate, TemplateError, MAX_IMAGE_BYTES};
 use crate::compositor::text;
 use crate::state::AppState;
 
@@ -65,8 +67,31 @@ pub async fn reset_event_template(state: State<'_, AppState>, event_id: i64) -> 
     blocking(move || Ok(store.reset(event_id)?)).await
 }
 
+#[derive(Debug)]
+struct ImportRequest {
+    event_id: i64,
+    name: String,
+    bytes: Vec<u8>,
+}
+
+/// The image travels as the raw request body; its metadata in headers (the name percent-encoded).
+/// Everything is checked before the body is copied or decoded.
+fn import_request(body: &InvokeBody, headers: &HeaderMap) -> Result<ImportRequest, CommandError> {
+    let InvokeBody::Raw(bytes) = body else {
+        return Err(CommandError("the image must be sent as a raw request body".into()));
+    };
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err(TemplateError::TooLarge.into());
+    }
+    let header = |key: &str| headers.get(key).and_then(|v| v.to_str().ok()).ok_or_else(|| CommandError(format!("missing or invalid header: {key}")));
+    let event_id = header("x-event-id")?.parse().map_err(|_| CommandError("invalid header: x-event-id".into()))?;
+    let name = percent_decode_str(header("x-file-name")?).decode_utf8().map_err(|_| CommandError("invalid header: x-file-name".into()))?.into_owned();
+    Ok(ImportRequest { event_id, name, bytes: bytes.clone() })
+}
+
 #[tauri::command]
-pub async fn import_template_image(state: State<'_, AppState>, event_id: i64, name: String, bytes: Vec<u8>) -> Result<AssetInfo, CommandError> {
+pub async fn import_template_image(state: State<'_, AppState>, request: Request<'_>) -> Result<AssetInfo, CommandError> {
+    let ImportRequest { event_id, name, bytes } = import_request(request.body(), request.headers())?;
     let store = state.templates.clone();
     blocking(move || Ok(store.import_image(event_id, &name, &bytes)?)).await
 }
@@ -109,6 +134,7 @@ pub async fn effective_photo_count(state: State<'_, AppState>, event_id: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tauri::http::{HeaderName, HeaderValue};
 
     #[test]
     fn preview_placeholders_are_distinct_and_numbered() {
@@ -116,5 +142,31 @@ mod tests {
         assert_eq!(photos.len(), 3);
         assert_ne!(photos[0].image.get_pixel(5, 5), photos[1].image.get_pixel(5, 5));
         assert!(photos[0].image.pixels().any(|p| p.0 == [255, 255, 255]), "number drawn");
+    }
+
+    fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
+        pairs.iter().map(|(k, v)| (HeaderName::from_static(k), HeaderValue::from_str(v).unwrap())).collect()
+    }
+
+    const ID: (&str, &str) = ("x-event-id", "7");
+    const NAME: (&str, &str) = ("x-file-name", "Foto%20de%20%C3%91and%C3%BA%20100%25.png");
+
+    #[test]
+    fn an_import_reads_the_raw_body_and_its_headers() {
+        let req = import_request(&InvokeBody::Raw(vec![1, 2, 3]), &headers(&[ID, NAME])).unwrap();
+        assert_eq!((req.event_id, req.name.as_str(), req.bytes), (7, "Foto de Ñandú 100%.png", vec![1, 2, 3]));
+    }
+
+    #[test]
+    fn an_import_rejects_what_is_not_a_well_formed_raw_request() {
+        let raw = InvokeBody::Raw(vec![1]);
+        let fails = |body: &InvokeBody, h: &[(&'static str, &str)]| import_request(body, &headers(h)).unwrap_err().0;
+        assert!(fails(&InvokeBody::Json(serde_json::json!([1, 2])), &[ID, NAME]).contains("raw"));
+        assert!(fails(&raw, &[NAME]).contains("x-event-id"));
+        assert!(fails(&raw, &[ID]).contains("x-file-name"));
+        assert!(fails(&raw, &[("x-event-id", "seven"), NAME]).contains("x-event-id"));
+        assert!(fails(&raw, &[ID, ("x-file-name", "%FF")]).contains("x-file-name"));
+        let huge = InvokeBody::Raw(vec![0; MAX_IMAGE_BYTES + 1]);
+        assert!(fails(&huge, &[ID, NAME]).contains("too large"));
     }
 }

@@ -15,6 +15,7 @@ import { makeT } from "../lib/booth/i18n";
 import { isOperatorShortcut, isTopLeftCorner, registerCornerTap } from "../lib/booth/operator";
 import { DEFAULT_SETTINGS, type BoothSettings } from "../lib/booth/settings";
 import { listCameras } from "../lib/camera";
+import { effectivePhotoCount } from "../lib/booth/templateApi";
 import { listLayouts } from "../lib/compositor";
 import { getUploadCounts, subscribeUploads } from "../lib/booth/uploads";
 import { defaultMode, resolveLaunch } from "../lib/mirror/launcher";
@@ -59,6 +60,7 @@ export default function BoothApp() {
   const [shell, setShell] = useState<AppMode | null>(null);
   const [script, setScript] = useState<MirrorScript>(DEFAULT_SCRIPT);
   const booting = useRef(true);
+  const refreshSeq = useRef(0);
 
   // Badge of the operator menu: initial count, then pushes (no polling).
   useEffect(() => {
@@ -69,10 +71,20 @@ export default function BoothApp() {
   }, []);
 
   const refresh = useCallback(async () => {
+    const seq = ++refreshSeq.current;
     const s = await loadSettings().catch(() => DEFAULT_SETTINGS);
     const eff = await loadEffectiveSettings().catch(() => parseEffectiveSettings(s));
-    setSettings(s);
-    setFlow(eff);
+    // Read before publishing, so the flow and its photo count change together.
+    const [photos, layouts] = await Promise.all([
+      effectivePhotoCount(eff.eventId, eff.layoutId).catch(() => null),
+      listLayouts().catch(() => []),
+    ]);
+    // A newer refresh already runs: this one must not overwrite it with older values.
+    if (seq === refreshSeq.current) {
+      setSettings(s);
+      setFlow(eff);
+      setSlots(photos ?? layouts.find((l) => l.id === eff.layoutId)?.photo_count ?? 3);
+    }
     setScript(await loadScript());
     if (booting.current) {
       // Only the first load decides between the operator and auto-start; later refreshes keep the current mode.
@@ -83,8 +95,7 @@ export default function BoothApp() {
       if (launch.screen !== "mode") setView("operator");
       setShell(launch.screen === "mode" ? launch.mode : isAppMode(lastMode) ? lastMode : defaultMode(eff.mode));
     }
-    const [layouts, cameras] = await Promise.all([listLayouts().catch(() => []), listCameras().catch(() => [])]);
-    setSlots(layouts.find((l) => l.id === eff.layoutId)?.photo_count ?? 3);
+    const cameras = await listCameras().catch(() => []);
     setFirstCamera(cameras[0]?.id);
   }, []);
 
