@@ -362,6 +362,17 @@ describe("operator reset and config", () => {
   });
 });
 
+describe("session video acceptance", () => {
+  it("accepts the take once the strip is composed, not before", () => {
+    const c = config({ sessionVideo: true });
+    const { s } = toSecondCapture(attract(c));
+    const composing = run(s, { type: "captureDone", session: s.session, captureId: 12 });
+    expect(composing.fx.some((f) => f.type === "acceptSessionVideo")).toBe(false);
+    const done = run(composing.s, { type: "composeDone", session: s.session, compositionId: 1 });
+    expect(done.fx).toContainEqual({ type: "acceptSessionVideo" });
+  });
+});
+
 describe("session events for the stats", () => {
   const events = (from: MirrorState, to: MirrorState) => deriveMirrorSessionEvents(from, to);
 

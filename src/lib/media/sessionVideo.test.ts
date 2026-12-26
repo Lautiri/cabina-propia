@@ -2,6 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import { createSessionVideoRecorder, type SessionVideoDeps } from "./sessionVideo";
 
 const CLIP = { jobId: 3, mediaId: 4, kind: "video" as const, width: 1280, height: 720, uploadId: 5 };
+const job = (uploadId: number | null) => ({
+  id: 3,
+  state: "done" as const,
+  outputs: [{ id: 4, kind: "video", width: 1280, height: 720, uploadId }],
+}) as never;
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 function setup(patch: Partial<SessionVideoDeps> = {}) {
@@ -11,6 +16,7 @@ function setup(patch: Partial<SessionVideoDeps> = {}) {
     finish: vi.fn(async () => ({ jobId: 3 })),
     cancel: vi.fn(async () => undefined),
     cancelJob: vi.fn(async () => undefined),
+    release: vi.fn(async () => job(null)),
     waitClip: vi.fn(async () => CLIP),
     ...patch,
   };
@@ -84,6 +90,60 @@ describe("session video recorder", () => {
     video.start(1);
     await tick();
     expect(deps.cancelJob).toHaveBeenCalledWith(3);
+  });
+
+  it("never releases a take the guest has not accepted", async () => {
+    const { video, deps } = setup();
+    video.start(1);
+    video.finish();
+    await tick();
+    video.cancel();
+    await tick();
+    expect(deps.release).not.toHaveBeenCalled();
+  });
+
+  it("releases an accepted take and reports its upload", async () => {
+    const { video, deps, report } = setup({
+      waitClip: vi.fn(async () => ({ ...CLIP, uploadId: null })),
+      release: vi.fn(async () => job(9)),
+    });
+    video.start(1);
+    video.finish();
+    await tick();
+    video.accept();
+    await tick();
+    expect(deps.release).toHaveBeenCalledWith(3);
+    expect(report.ready).toHaveBeenLastCalledWith(1, { ...CLIP, uploadId: 9 });
+  });
+
+  it("releases a take accepted before finish returned, even after the next guest started", async () => {
+    let finished!: (r: { jobId: number }) => void;
+    const { video, deps } = setup({ finish: vi.fn(() => new Promise<{ jobId: number }>((r) => (finished = r))) });
+    video.start(1);
+    video.finish();
+    await tick();
+    video.accept();
+    video.start(3);
+    video.dispose();
+    finished({ jobId: 3 });
+    await tick();
+    expect(deps.release).toHaveBeenCalledWith(3);
+  });
+
+  it("does not let a late encode result hide the upload", async () => {
+    let encoded!: (clip: typeof CLIP) => void;
+    const { video, report } = setup({
+      waitClip: () => new Promise((r) => (encoded = r)),
+      release: vi.fn(async () => job(9)),
+    });
+    video.start(1);
+    video.finish();
+    await tick();
+    video.accept();
+    await tick();
+    encoded({ ...CLIP, uploadId: null as never });
+    await tick();
+    expect(report.ready).toHaveBeenLastCalledWith(1, { ...CLIP, uploadId: 9 });
   });
 
   it("swallows and logs an unavailable recorder", async () => {

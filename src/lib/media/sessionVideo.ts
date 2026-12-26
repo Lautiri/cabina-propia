@@ -5,19 +5,23 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { waitMediaClip } from "./api";
-import type { ClipResult } from "./clip";
+import { resultFromJob, type ClipResult, type MediaJobDto } from "./clip";
 
 export type RecordingId = string | number;
 
 export const startSessionVideo = () => invoke<{ recordingId: RecordingId }>("start_session_video");
 export const finishSessionVideo = (recordingId: RecordingId) => invoke<{ jobId: number }>("finish_session_video", { recordingId });
 export const cancelSessionVideo = (recordingId: RecordingId) => invoke<void>("cancel_session_video", { recordingId });
+/** The guest kept the take: without this the encoded file is never uploaded. */
+export const releaseSessionVideo = (jobId: number) => invoke<MediaJobDto>("release_session_video", { jobId });
 
 export interface SessionVideoDeps {
   start(): Promise<{ recordingId: RecordingId }>;
   finish(recordingId: RecordingId): Promise<{ jobId: number }>;
   cancel(recordingId: RecordingId): Promise<unknown>;
   cancelJob(jobId: number): Promise<unknown>;
+  /** Lets the job's file be uploaded; resolves to the job, with its upload when already encoded. */
+  release(jobId: number): Promise<MediaJobDto>;
   /** Resolves once the encode job produced its file. */
   waitClip(jobId: number): Promise<ClipResult>;
 }
@@ -32,7 +36,9 @@ interface Take {
   recording: Promise<RecordingId | null>;
   finishing: boolean;
   dropped: boolean;
+  accepted: boolean;
   jobId: number | null;
+  uploadId: number | null;
 }
 
 export function createSessionVideoRecorder(
@@ -50,16 +56,34 @@ export function createSessionVideoRecorder(
     // Otherwise the job is cancelled as soon as `finish` returns its id.
   }
 
+  /** The encode result and the release can arrive in either order: a known upload is never lost. */
+  function publish(t: Take, clip: ClipResult) {
+    t.uploadId = clip.uploadId ?? t.uploadId;
+    report.ready(t.session, { ...clip, uploadId: t.uploadId });
+  }
+
+  function release(t: Take) {
+    if (t.jobId === null) return; // Released as soon as `finish` returns its id.
+    attempt(
+      "release",
+      deps.release(t.jobId).then((job) => {
+        const clip = resultFromJob(job);
+        if (clip) publish(t, clip);
+      }),
+    );
+  }
+
   function cancel() {
-    if (take) drop(take);
+    // An accepted take belongs to its guest, whatever happens to the screen afterwards.
+    if (take && !take.accepted) drop(take);
     take = null;
   }
 
   return {
     start(session: number) {
       // A finished take of another guest keeps encoding; only an unfinished one or a retake replaces it.
-      if (take && (!take.finishing || take.session === session)) drop(take);
-      const t: Take = { session, finishing: false, dropped: false, jobId: null, recording: Promise.resolve(null) };
+      if (take && !take.accepted && (!take.finishing || take.session === session)) drop(take);
+      const t: Take = { session, finishing: false, dropped: false, accepted: false, jobId: null, uploadId: null, recording: Promise.resolve(null) };
       t.recording = deps.start().then(
         ({ recordingId }) => {
           if (!t.dropped) report.recording(session, true);
@@ -85,8 +109,9 @@ export function createSessionVideoRecorder(
             const { jobId } = await deps.finish(id);
             t.jobId = jobId;
             if (t.dropped) return void (await deps.cancelJob(jobId));
+            if (t.accepted) release(t);
             const clip = await deps.waitClip(jobId);
-            if (!t.dropped) report.ready(t.session, clip);
+            if (!t.dropped) publish(t, clip);
           } catch (e) {
             if (t.dropped) return;
             report.recording(t.session, false);
@@ -94,6 +119,12 @@ export function createSessionVideoRecorder(
           }
         }),
       );
+    },
+    /** The guest kept the current take. */
+    accept() {
+      if (!take || !take.finishing || take.accepted) return;
+      take.accepted = true;
+      release(take);
     },
     cancel,
     /** On unmount: stops a take that is still recording; a finished one is already on its way. */
@@ -109,6 +140,6 @@ export type SessionVideoRecorder = ReturnType<typeof createSessionVideoRecorder>
 /** The recorder wired to the Tauri commands; `cancelJob` is the media queue's cancel. */
 export const tauriSessionVideo = (cancelJob: (jobId: number) => Promise<unknown>, report: SessionVideoReport) =>
   createSessionVideoRecorder(
-    { start: startSessionVideo, finish: finishSessionVideo, cancel: cancelSessionVideo, cancelJob, waitClip: waitMediaClip },
+    { start: startSessionVideo, finish: finishSessionVideo, cancel: cancelSessionVideo, cancelJob, release: releaseSessionVideo, waitClip: waitMediaClip },
     report,
   );

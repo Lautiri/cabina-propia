@@ -58,6 +58,9 @@ export function createMirrorRunner(deps: MirrorDeps, send: (event: MirrorEvent) 
         case "finishSessionVideo":
           deps.sessionVideo?.finish();
           break;
+        case "acceptSessionVideo":
+          deps.sessionVideo?.accept();
+          break;
         case "cancelSessionVideo":
           deps.sessionVideo?.cancel();
           break;

@@ -113,6 +113,9 @@ export function createEffectRunner(deps: ControllerDeps, send: (event: BoothEven
         case "finishSessionVideo":
           deps.sessionVideo?.finish();
           break;
+        case "acceptSessionVideo":
+          deps.sessionVideo?.accept();
+          break;
         case "cancelSessionVideo":
           deps.sessionVideo?.cancel();
           break;

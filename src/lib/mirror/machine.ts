@@ -137,7 +137,9 @@ export type MirrorEffect =
   | { type: "sound"; cue: SoundCue }
   | { type: "startSessionVideo"; session: number }
   | { type: "finishSessionVideo" }
-  | { type: "cancelSessionVideo" };
+  | { type: "cancelSessionVideo" }
+  /** The guest keeps the take: only then may it be uploaded. */
+  | { type: "acceptSessionVideo" };
 
 type Result = [MirrorState, MirrorEffect[]];
 
@@ -318,6 +320,7 @@ export function reduceMirror(s: MirrorState, e: MirrorEvent): Result {
       const fx: MirrorEffect[] = s.config.print
         ? [{ type: "print", compositionId: e.compositionId, copies: s.config.copies, session: s.session }]
         : [];
+      if (s.videoRequested) fx.push({ type: "acceptSessionVideo" });
       return withTimer(next, s.config.revealMs, [...fx, { type: "sound", cue: "success" }]);
     }
 

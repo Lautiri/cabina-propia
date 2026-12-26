@@ -148,6 +148,8 @@ export type Effect =
   | { type: "startSessionVideo"; session: number }
   | { type: "finishSessionVideo" }
   | { type: "cancelSessionVideo" }
+  /** The guest keeps the take: only then may it be uploaded. */
+  | { type: "acceptSessionVideo" }
   | { type: "cancelTimers" };
 
 const NONE: Effect[] = [];
@@ -364,7 +366,10 @@ export function reduce(s: BoothState, e: BoothEvent): Result {
       if (s.phase !== "composing" || e.session !== s.session) return stay(s);
       return [
         { ...s, phase: "printing", compositionId: e.compositionId, phaseSince: e.now },
-        [{ type: "print", compositionId: e.compositionId, copies: s.config.copies, session: s.session }],
+        [
+          { type: "print", compositionId: e.compositionId, copies: s.config.copies, session: s.session },
+          ...(s.config.sessionVideo ? [{ type: "acceptSessionVideo" } as const] : []),
+        ],
       ];
 
     case "composeFailed":

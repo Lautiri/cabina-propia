@@ -330,6 +330,24 @@ describe("thanks with a share QR", () => {
   });
 });
 
+describe("session video acceptance", () => {
+  const video = { ...cfg, sessionVideo: true };
+
+  it("accepts the take only once the strip exists", () => {
+    const [composing, before] = run(capturedAll(video), { type: "accept", now: T });
+    expect(before.map((f) => f.type)).toEqual(["compose"]);
+    const [, fx] = run(composing, { type: "composeDone", session: composing.session, compositionId: 7, now: T });
+    expect(fx).toContainEqual({ type: "acceptSessionVideo" });
+  });
+
+  it("never accepts an abandoned or failed take", () => {
+    const [composing] = run(capturedAll(video), { type: "accept", now: T });
+    const [, fx] = run(composing, { type: "composeFailed", session: composing.session, now: T });
+    expect(fx.some((f) => f.type === "acceptSessionVideo")).toBe(false);
+    expect(run(capturedAll(video), { type: "reset", now: T })[1]).toContainEqual({ type: "cancelSessionVideo" });
+  });
+});
+
 describe("inactivity and reset", () => {
   it("returns to idle from reviewing after the inactivity timeout and clears the session", () => {
     const s = capturedAll();
