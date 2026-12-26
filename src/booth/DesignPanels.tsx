@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "../lib/booth/i18n";
 import {
   CATEGORY_IDS,
@@ -118,16 +118,18 @@ export function ApiSettings({ t }: { t: TFunction }) {
   );
 }
 
-function Thumb({ id }: { id: string }) {
+/** Cached art of a platform design; an empty tile while it loads or without design. */
+export function DesignThumb({ id, className = "" }: { id: string | null; className?: string }) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    void getDesignThumb(id).then((s) => alive && setSrc(s), () => undefined);
+    setSrc(null);
+    if (id) void getDesignThumb(id).then((s) => alive && setSrc(s), () => undefined);
     return () => {
       alive = false;
     };
   }, [id]);
-  return src ? <img className="op-thumb" src={src} alt="" /> : <div className="op-thumb op-thumb-empty" aria-hidden="true" />;
+  return src ? <img className={`op-thumb ${className}`} src={src} alt="" /> : <span className={`op-thumb op-thumb-empty ${className}`} aria-hidden="true" />;
 }
 
 interface PickerProps {
@@ -135,10 +137,13 @@ interface PickerProps {
   event: EventRecord;
   /** Called with the updated event after assigning or clearing a design. */
   onAssigned: (event: EventRecord) => void;
+  /** Extra buttons of the toolbar. */
+  actions?: ReactNode;
 }
 
 /** Gallery of platform designs (cached tiles work offline), assign-to-event and "generate new design". */
-export function DesignPicker({ t, event, onAssigned }: PickerProps) {
+export function DesignPicker({ t, event, onAssigned, actions }: PickerProps) {
+  const [query, setQuery] = useState("");
   const [items, setItems] = useState<GalleryItem[]>([]);
   const [offline, setOffline] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -224,15 +229,16 @@ export function DesignPicker({ t, event, onAssigned }: PickerProps) {
 
   return (
     <section className="design-picker">
-      <h2>{t("designSection")}</h2>
-      <p className="notice">{event.designRemoteId ? t("designAssigned", { name: items.find((i) => i.id === event.designRemoteId)?.name ?? event.designRemoteId }) : t("designNone")}</p>
+      <p className="sh-muted">{event.designRemoteId ? t("designAssigned", { name: items.find((i) => i.id === event.designRemoteId)?.name ?? event.designRemoteId }) : t("designNone")}</p>
       {offline && <p role="status"><StatusChip tone="pending" label={t("designOfflineBadge")} /></p>}
-      <div className="settings-actions">
+      <div className="sh-actions">
+        <input type="search" className="sh-input" aria-label={t("opSearch")} placeholder={t("opSearch")} value={query} onChange={(e) => setQuery(e.target.value)} />
+        <Pill disabled={generating} onClick={() => setShowForm(!showForm)} aria-expanded={showForm}>
+          {t("designGenerateOpen")}
+        </Pill>
+        {actions}
         <Pill disabled={loading || generating} onClick={() => void load()}>
           {t("designRefresh")}
-        </Pill>
-        <Pill disabled={generating} onClick={() => setShowForm(!showForm)}>
-          {t("designGenerateOpen")}
         </Pill>
         {event.designRemoteId && (
           <Pill onClick={() => void assign(null)}>
@@ -279,19 +285,24 @@ export function DesignPicker({ t, event, onAssigned }: PickerProps) {
       {loading && <p>{t("designLoading")}</p>}
       {!loading && items.length === 0 && <p>{t("designGalleryEmpty")}</p>}
       <ul className="op-gallery">
-        {items.map((d) => (
-          <li key={d.id} className={`op-design${d.id === event.designRemoteId ? " is-assigned" : ""}`}>
-            <Thumb id={d.id} />
-            <strong>{d.name}</strong>
-            <span>{[d.theme, d.date].filter(Boolean).join(" - ")}</span>
-            {d.id === event.designRemoteId && <StatusChip tone="done" label={t("designAssignedBadge")} />}
-            {d.cached && <StatusChip tone="neutral" label={t("designCached")} />}
-            {d.stale && <StatusChip tone="pending" label={t("designStale")} />}
-            <Pill variant="solid" disabled={d.id === event.designRemoteId && !d.stale} onClick={() => void assign(d.id)}>
-              {t("designAssign")}
-            </Pill>
-          </li>
-        ))}
+        {items
+          .filter((d) => `${d.name} ${d.theme} ${d.category ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()))
+          .map((d) => {
+            const assigned = d.id === event.designRemoteId;
+            return (
+              <li key={d.id}>
+                {/* Choosing an assigned but outdated design downloads the new version. */}
+                <button type="button" className="sh-design-tile" aria-pressed={assigned} disabled={generating} onClick={() => (!assigned || d.stale) && void assign(d.id)}>
+                  <DesignThumb id={d.id} />
+                  <strong>{d.name}</strong>
+                  <span>{[d.theme, d.date].filter(Boolean).join(" - ")}</span>
+                  {assigned && <StatusChip tone="done" label={t("designAssignedBadge")} />}
+                  {d.cached && <StatusChip tone="neutral" label={t("designCached")} />}
+                  {d.stale && <StatusChip tone="pending" label={t("designStale")} />}
+                </button>
+              </li>
+            );
+          })}
       </ul>
     </section>
   );

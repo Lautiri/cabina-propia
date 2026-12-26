@@ -24,7 +24,8 @@ import TopBar from "../ui/TopBar";
 
 interface Props {
   t: TFunction;
-  onClose: () => void;
+  /** Absent when the screen is a module of the panel. */
+  onClose?: () => void;
 }
 
 const KIND_KEY: Record<string, TKey> = { strip: "uploadKindStrip", photo: "uploadKindPhoto", video: "uploadKindVideo", gif: "uploadKindGif" };
@@ -91,8 +92,9 @@ export default function UploadsScreen({ t, onClose }: Props) {
     ],
   }));
 
+  const Root = onClose ? "main" : "div";
   return (
-    <main className="settings op-settings">
+    <Root className={onClose ? "settings op-settings" : "op-settings"}>
       <TopBar
         eyebrow={view.counts.pending > 0 ? t("uploadsPending", { n: view.counts.pending }) : undefined}
         title={t("uploadsTitle")}
@@ -121,6 +123,6 @@ export default function UploadsScreen({ t, onClose }: Props) {
           rows={rows}
         />
       )}
-    </main>
+    </Root>
   );
 }

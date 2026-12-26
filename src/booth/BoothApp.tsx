@@ -6,6 +6,7 @@ import {
   loadEffectiveSettings,
   parseEffectiveSettings,
   type EffectiveSettings,
+  type EventRecord,
   type LimitCode,
 } from "../lib/booth/events";
 import { reportFleetState } from "../lib/fleet";
@@ -18,17 +19,14 @@ import { getUploadCounts, subscribeUploads } from "../lib/booth/uploads";
 import { defaultMode, resolveLaunch } from "../lib/mirror/launcher";
 import { loadLastMode, loadScript, rememberMode } from "../lib/mirror/api";
 import { DEFAULT_SCRIPT, type MirrorScript } from "../lib/mirror/script";
-import type { AppMode } from "../lib/mirror/settings";
+import { isAppMode, type AppMode } from "../lib/mirror/settings";
 import MirrorGuest from "../mirror/MirrorGuest";
-import Launcher from "./Launcher";
 import TriggerDiagnostics from "./TriggerDiagnostics";
-import EventsScreen from "./EventsScreen";
 import LivePreview from "./LivePreview";
 import PinDialog from "./PinDialog";
-import SettingsScreen from "./SettingsScreen";
-import StatsScreen from "./StatsScreen";
 import ManualConsole from "./manual/ManualConsole";
-import UploadsScreen from "./UploadsScreen";
+import EditorRoute from "./shell/EditorRoute";
+import OperatorShell, { type ShellRoute } from "./shell/OperatorShell";
 import {
   CapturingScreen,
   ClipProcessingScreen,
@@ -54,12 +52,11 @@ import "../ui/tokens.css";
 import "../ui/ui.css";
 import "./booth.css";
 import "./operator.css";
+import "./shell/shell.css";
 import "./guest.css";
 
-type View = "booth" | "pin" | "manual" | "settings" | "events" | "stats" | "uploads" | "diagnostics";
-
-/** What the app is showing: the launcher, or one of the two guest experiences. */
-type Shell = "launcher" | AppMode;
+/** "booth" is the guest screen; everything else is behind the operator. */
+type View = "booth" | "pin" | "operator" | "manual" | "diagnostics" | "editor";
 
 /** Phases where the guest should see the live camera behind the UI. */
 const SHOWS_PREVIEW = new Set(["idle", "countdown", "capturing", "recording"]);
@@ -72,9 +69,9 @@ export default function BoothApp() {
   const [slots, setSlots] = useState(3);
   const [firstCamera, setFirstCamera] = useState<string | undefined>();
   const [view, setView] = useState<View>("booth");
-  const [statsEventId, setStatsEventId] = useState<number | null>(null);
+  const [route, setRoute] = useState<ShellRoute>({ screen: "mode" });
   const [pendingUploads, setPendingUploads] = useState(0);
-  const [shell, setShell] = useState<Shell | null>(null);
+  const [shell, setShell] = useState<AppMode | null>(null);
   const [script, setScript] = useState<MirrorScript>(DEFAULT_SCRIPT);
   const booting = useRef(true);
 
@@ -93,10 +90,13 @@ export default function BoothApp() {
     setFlow(eff);
     setScript(await loadScript());
     if (booting.current) {
-      // Only the first load decides between launcher and auto-start; later refreshes keep the current mode.
+      // Only the first load decides between the operator and auto-start; later refreshes keep the current mode.
       booting.current = false;
-      const launch = resolveLaunch({ autoStartLastMode: s.autoStartLastMode, lastMode: await loadLastMode(), boot: true });
-      setShell(launch.screen === "mode" ? launch.mode : "launcher");
+      const lastMode = await loadLastMode();
+      const launch = resolveLaunch({ autoStartLastMode: s.autoStartLastMode, lastMode, boot: true });
+      // Without auto-start the operator is in front, so no PIN is asked before the guest screen starts.
+      if (launch.screen !== "mode") setView("operator");
+      setShell(launch.screen === "mode" ? launch.mode : isAppMode(lastMode) ? lastMode : defaultMode(eff.mode));
     }
     const [layouts, cameras] = await Promise.all([listLayouts().catch(() => []), listCameras().catch(() => [])]);
     setSlots(layouts.find((l) => l.id === eff.layoutId)?.photo_count ?? 3);
@@ -119,8 +119,8 @@ export default function BoothApp() {
       script={script}
       view={view}
       setView={setView}
-      statsEventId={statsEventId}
-      setStatsEventId={setStatsEventId}
+      route={route}
+      setRoute={setRoute}
       pendingUploads={pendingUploads}
       onSaved={(s) => {
         setSettings(s);
@@ -132,8 +132,8 @@ export default function BoothApp() {
 }
 
 interface BoothProps {
-  shell: Shell;
-  setShell: (s: Shell) => void;
+  shell: AppMode;
+  setShell: (s: AppMode) => void;
   script: MirrorScript;
   settings: BoothSettings;
   flow: EffectiveSettings;
@@ -141,17 +141,16 @@ interface BoothProps {
   deviceId: string | undefined;
   view: View;
   setView: (v: View) => void;
-  statsEventId: number | null;
-  setStatsEventId: (id: number | null) => void;
+  route: ShellRoute;
+  setRoute: (r: ShellRoute) => void;
   pendingUploads: number;
   onSaved: (s: BoothSettings) => void;
   onRefresh: () => void;
 }
 
-function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view, setView, statsEventId, setStatsEventId, pendingUploads, onSaved, onRefresh }: BoothProps) {
+function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view, setView, route, setRoute, pendingUploads, onSaved, onRefresh }: BoothProps) {
   const [gate, setGate] = useState<LimitCode | null>(null);
-  // What the PIN opens: the operator settings or the manual-mode console.
-  const [pinTarget, setPinTarget] = useState<"settings" | "manual">("settings");
+  const [editing, setEditing] = useState<EventRecord | null>(null);
   const { state, send } = useBooth(flow, slots, deviceId, setGate);
   const qr = useShareQr(state.phase, state.clip ? state.clip.uploadId : state.compositionId, state.clip ? "upload" : "composition");
   // Thanks stays up longer while the QR is pending or on screen.
@@ -162,11 +161,12 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
   const tOperator = useMemo(() => makeT(settings.language), [settings.language]);
   const tapsRef = useRef<number[]>([]);
 
-  const openOperator = useCallback((target: "settings" | "manual" = "settings") => {
+  const openOperator = useCallback(() => {
     send({ type: "reset" });
-    setPinTarget(target);
     setView("pin");
   }, [send, setView]);
+  /** The guest screen (or the PIN over it) is in front. */
+  const guestUp = view === "booth" || view === "pin";
 
   // Manual mode is invisible to the backend: tell the fleet agent while the operator console is open.
   useEffect(() => {
@@ -175,7 +175,7 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
 
   // Event limits can close the booth between guests: re-check whenever it returns to idle.
   useEffect(() => {
-    if (view !== "booth" || shell === "launcher" || state.phase !== "idle") return;
+    if (view !== "booth" || state.phase !== "idle") return;
     let alive = true;
     void getStartGate().then(
       (g) => alive && setGate(g.allowed ? null : g.reason),
@@ -184,9 +184,10 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
     return () => {
       alive = false;
     };
-  }, [view, shell, state.phase, flow]);
+  }, [view, state.phase, flow]);
 
   useEffect(() => {
+    if (!guestUp) return;
     const onDown = (e: PointerEvent) => {
       if (!isTopLeftCorner(e.clientX, e.clientY)) return;
       const r = registerCornerTap(tapsRef.current, Date.now());
@@ -205,83 +206,67 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
       window.removeEventListener("pointerdown", onDown, true);
       window.removeEventListener("keydown", onKey);
     };
-  }, [openOperator]);
+  }, [openOperator, guestUp]);
 
   const onCameraStatus = useCallback((ok: boolean) => send({ type: "cameraStatus", ok }), [send]);
 
-  if (view === "settings") {
+  if (view === "operator") {
     return (
-      <SettingsScreen
-        initial={settings}
-        onSaved={onSaved}
-        onOpenEvents={() => setView("events")}
-        onOpenStats={() => {
-          setStatsEventId(null);
-          setView("stats");
-        }}
-        onOpenUploads={() => setView("uploads")}
-        onOpenDiagnostics={() => setView("diagnostics")}
-        onSwitchMode={() => {
-          send({ type: "reset" });
-          setShell("launcher");
-          setView("booth");
-          onRefresh();
-        }}
-        pendingUploads={pendingUploads}
-        onClose={() => {
-          send({ type: "reset" });
-          setView("booth");
-          onRefresh();
-        }}
-      />
-    );
-  }
-  if (view === "manual") {
-    return <ManualConsole t={tOperator} flow={flow} deviceId={deviceId} onClose={() => { setView("booth"); onRefresh(); }} />;
-  }
-  if (view === "events") {
-    return (
-      <EventsScreen
+      <OperatorShell
         t={tOperator}
-        onChanged={onRefresh}
-        onOpenStats={(id) => {
-          setStatsEventId(id);
-          setView("stats");
+        settings={settings}
+        flow={flow}
+        route={route}
+        setRoute={setRoute}
+        mode={shell}
+        setMode={(mode) => {
+          void rememberMode(mode).catch(() => undefined);
+          setShell(mode);
         }}
-        onClose={() => setView("settings")}
+        deviceId={deviceId}
+        pendingUploads={pendingUploads}
+        onSaved={onSaved}
+        onRefresh={onRefresh}
+        onStart={() => {
+          send({ type: "reset" });
+          void rememberMode(shell).catch(() => undefined);
+          setView("booth");
+          onRefresh();
+        }}
+        onOpenManual={() => setView("manual")}
+        onOpenDiagnostics={() => setView("diagnostics")}
+        onOpenEditor={(event) => {
+          setEditing(event);
+          setView("editor");
+        }}
       />
     );
   }
-  if (view === "uploads") {
-    return <UploadsScreen t={tOperator} onClose={() => setView("settings")} />;
+  const backToOperator = () => {
+    setView("operator");
+    onRefresh();
+  };
+  if (view === "manual") {
+    return <ManualConsole t={tOperator} flow={flow} deviceId={deviceId} onClose={backToOperator} />;
   }
   if (view === "diagnostics") {
-    return <TriggerDiagnostics t={tOperator} settings={settings} deviceId={deviceId} onClose={() => setView("settings")} />;
+    return <TriggerDiagnostics t={tOperator} settings={settings} deviceId={deviceId} onClose={backToOperator} />;
   }
-  if (view === "stats") {
-    return <StatsScreen t={tOperator} initialEventId={statsEventId} onClose={() => setView("settings")} />;
+  if (view === "editor" && editing) {
+    return <EditorRoute t={tOperator} event={editing} onClose={backToOperator} />;
   }
 
   const blocked = gate ? t(limitMessageKey(gate)) : null;
-  const pin = view === "pin" && <PinDialog t={t} onCancel={() => setView("booth")} onSuccess={() => setView(pinTarget)} />;
-  if (shell === "launcher") {
-    return (
-      <div className="booth">
-        <Launcher
-          t={t}
-          recommended={defaultMode(flow.mode)}
-          eventName={flow.eventName}
-          onStart={(mode) => {
-            void rememberMode(mode).catch(() => undefined);
-            setShell(mode);
-          }}
-          onOperator={() => openOperator()}
-          onManual={() => openOperator("manual")}
-        />
-        {pin}
-      </div>
-    );
-  }
+  const pin = view === "pin" && (
+    <PinDialog
+      t={t}
+      onCancel={() => setView("booth")}
+      onSuccess={() => {
+        setRoute(flow.eventId === null ? { screen: "events" } : { screen: "panel", eventId: flow.eventId, module: "home" });
+        setView("operator");
+      }}
+    />
+  );
   if (shell === "mirror") {
     return (
       <div className="booth">

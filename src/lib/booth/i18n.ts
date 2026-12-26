@@ -1,6 +1,8 @@
 /** Minimal typed dictionary. Spanish (voseo) is the default; English mirrors every key. */
 import * as editor from "./i18n.editor";
 
+import { shellStrings } from "./i18n.shell";
+
 const es = {
   ...editor.es,
   // Idle
@@ -492,6 +494,7 @@ const es = {
   manualFailedBadge: "Falla",
   manualUploadDone: "Subida",
   manualUploadPending: "Subiendo",
+  ...shellStrings.es,
 } as const;
 
 export type TKey = keyof typeof es;
@@ -969,6 +972,7 @@ const en: Record<TKey, string> = {
   manualFailedBadge: "Failed",
   manualUploadDone: "Uploaded",
   manualUploadPending: "Uploading",
+  ...shellStrings.en,
 };
 
 export type Lang = "es" | "en";

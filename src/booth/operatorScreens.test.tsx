@@ -14,24 +14,16 @@ afterEach(cleanup);
 const t = makeT("es");
 
 describe("Launcher", () => {
-  it("starts the chosen mode and opens operator areas", () => {
-    const onStart = vi.fn();
-    const onOperator = vi.fn();
-    const onManual = vi.fn();
-    render(<Launcher t={t} recommended="mirror" eventName="Boda" onStart={onStart} onOperator={onOperator} onManual={onManual} />);
-    expect(screen.getByText("Boda")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(t("launcherBooth")) }));
-    expect(onStart).toHaveBeenCalledWith("booth");
-    fireEvent.click(screen.getByRole("button", { name: t("launcherManual") }));
-    fireEvent.click(screen.getByRole("button", { name: t("launcherSettings") }));
-    expect(onManual).toHaveBeenCalled();
-    expect(onOperator).toHaveBeenCalled();
+  it("offers the two experiences and reports the chosen one", () => {
+    const onChoose = vi.fn();
+    render(<Launcher t={t} recommended="booth" onChoose={onChoose} />);
+    fireEvent.click(screen.getByRole("button", { name: /Espejo/ }));
+    expect(onChoose).toHaveBeenCalledWith("mirror");
   });
 
   it("marks the recommended mode", () => {
-    render(<Launcher t={t} recommended="mirror" eventName={null} onStart={() => undefined} onOperator={() => undefined} onManual={() => undefined} />);
-    const rec = screen.getByRole("button", { name: new RegExp(t("launcherMirror")) });
-    expect(rec.className).toContain("recommended");
+    render(<Launcher t={t} recommended="mirror" onChoose={() => undefined} />);
+    expect(screen.getByRole("button", { name: /Espejo/ }).className).toContain("recommended");
   });
 });
 

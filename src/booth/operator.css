@@ -62,79 +62,7 @@
   border-color: #d9857a;
 }
 
-/* Operator-facing screens in the paper look (Launcher, PIN, Settings). Loaded after booth.css. */
-.op-launcher {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 24px;
-  padding: 32px;
-  box-sizing: border-box;
-  text-align: center;
-  background: var(--paper);
-  color: var(--ink);
-  font-family: var(--font-text);
-}
-.op-launcher-title {
-  font-size: clamp(36px, 7vmin, 72px);
-}
-.op-launcher-event {
-  font-size: 14px;
-}
-.op-launcher-choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 20px;
-  justify-content: center;
-}
-.op-launcher-btn {
-  min-width: 260px;
-  min-height: 120px;
-  padding: 24px 32px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  background: var(--card);
-  border: 1.5px solid var(--ink);
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-card);
-  cursor: pointer;
-  font: inherit;
-  color: var(--ink);
-}
-.op-launcher-btn .ui-display {
-  font-size: 30px;
-}
-.op-launcher-btn small {
-  font: 700 11px var(--font-text);
-  letter-spacing: 1.6px;
-  text-transform: uppercase;
-}
-.op-launcher-btn.recommended {
-  background: var(--ink);
-  color: var(--paper);
-}
-.op-launcher-btn.recommended .ui-display {
-  color: var(--paper);
-}
-.op-launcher-btn:active {
-  transform: scale(0.98);
-}
-.op-launcher-btn:focus-visible {
-  outline: 2px solid var(--coral);
-  outline-offset: 2px;
-}
-.op-launcher-ops {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-  justify-content: center;
-}
+/* Operator-facing screens in the paper look (PIN, settings panels). Loaded after booth.css. */
 
 /* PIN dialog */
 .op-pin-backdrop {
@@ -374,12 +302,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .op-keypad button,
-  .op-launcher-btn {
+  .op-keypad button {
     transition: none;
   }
-  .op-keypad button:active:not(:disabled),
-  .op-launcher-btn:active {
+  .op-keypad button:active:not(:disabled) {
     transform: none;
   }
 }

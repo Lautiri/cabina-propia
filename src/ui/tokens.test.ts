@@ -4,11 +4,12 @@ import ui from "./ui.css?raw";
 import booth from "../booth/booth.css?raw";
 import guest from "../booth/guest.css?raw";
 import operator from "../booth/operator.css?raw";
+import shell from "../booth/shell/shell.css?raw";
 import manual from "../booth/manual/manual.css?raw";
 import mirror from "../mirror/mirror.css?raw";
 import app from "../booth/BoothApp.tsx?raw";
 
-const sheets = { ui, booth, guest, operator, manual, mirror };
+const sheets = { ui, booth, guest, operator, shell, manual, mirror };
 
 describe("Veko tokens", () => {
   it.each([
