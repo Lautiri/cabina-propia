@@ -280,6 +280,77 @@ CREATE TABLE sync_watermarks (
 );
 
 CREATE INDEX idx_sessions_ended ON sessions(ended_at);
+"#,
+// Event types and themes, per-event print templates, and the 'session' clip kind.
+// SQLite cannot alter a CHECK, so both media tables are rebuilt. `media` (the child) is dropped before
+// `media_jobs`: dropping a referenced table would fire ON DELETE SET NULL and lose the job links.
+r#"
+ALTER TABLE events ADD COLUMN event_type TEXT;
+ALTER TABLE events ADD COLUMN theme TEXT;
+ALTER TABLE uploads ADD COLUMN session_key TEXT;
+
+CREATE TABLE event_templates (
+    event_id   INTEGER PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,
+    doc        TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE template_assets (
+    id         TEXT PRIMARY KEY,
+    event_id   INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    path       TEXT NOT NULL,
+    width      INTEGER NOT NULL,
+    height     INTEGER NOT NULL,
+    sha256     TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX idx_template_assets_event ON template_assets(event_id);
+
+CREATE TABLE media_jobs_new (
+    id          INTEGER PRIMARY KEY,
+    event_id    INTEGER REFERENCES events(id) ON DELETE SET NULL,
+    session_id  INTEGER,
+    kind        TEXT NOT NULL CHECK (kind IN ('video', 'gif', 'boomerang', 'session')),
+    spec        TEXT NOT NULL,
+    state       TEXT NOT NULL DEFAULT 'queued',
+    phase       TEXT,
+    progress    INTEGER NOT NULL DEFAULT 0,
+    pid         INTEGER,
+    last_error  TEXT,
+    enqueued_at INTEGER NOT NULL DEFAULT 0,
+    started_at  INTEGER,
+    finished_at INTEGER,
+    encode_ms   INTEGER,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+INSERT INTO media_jobs_new (id, event_id, session_id, kind, spec, state, phase, progress, pid, last_error, enqueued_at, started_at, finished_at, encode_ms, created_at, updated_at)
+    SELECT id, event_id, session_id, kind, spec, state, phase, progress, pid, last_error, enqueued_at, started_at, finished_at, encode_ms, created_at, updated_at FROM media_jobs;
+
+CREATE TABLE media_new (
+    id          INTEGER PRIMARY KEY,
+    event_id    INTEGER REFERENCES events(id) ON DELETE SET NULL,
+    job_id      INTEGER REFERENCES media_jobs_new(id) ON DELETE SET NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('video', 'gif', 'session')),
+    path        TEXT NOT NULL,
+    width       INTEGER NOT NULL DEFAULT 0,
+    height      INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    size        INTEGER NOT NULL DEFAULT 0,
+    upload_id   INTEGER REFERENCES uploads(id) ON DELETE SET NULL,
+    created_at  INTEGER NOT NULL
+);
+INSERT INTO media_new (id, event_id, job_id, kind, path, width, height, duration_ms, size, upload_id, created_at)
+    SELECT id, event_id, job_id, kind, path, width, height, duration_ms, size, upload_id, created_at FROM media;
+
+DROP TABLE media;
+DROP TABLE media_jobs;
+ALTER TABLE media_jobs_new RENAME TO media_jobs;
+ALTER TABLE media_new RENAME TO media;
+CREATE INDEX idx_media_jobs_state ON media_jobs(state, id);
+CREATE INDEX idx_media_jobs_event_kind ON media_jobs(event_id, kind);
+CREATE INDEX idx_media_job ON media(job_id);
+CREATE INDEX idx_media_event ON media(event_id, created_at);
 "#];
 
 pub fn schema_version(conn: &Connection) -> Result<u32, DbError> {
@@ -364,6 +435,62 @@ mod tests {
         conn.prepare("SELECT id, event_id, job_id, kind, path, width, height, duration_ms, size, upload_id, created_at FROM media").unwrap();
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM events"), 1);
         assert!(conn.execute("INSERT INTO media_jobs (kind, spec) VALUES ('mp3', '{}')", []).is_err(), "kind is constrained");
+    }
+
+    #[test]
+    fn version_10_keeps_rows_links_and_indexes_of_the_rebuilt_media_tables() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        run_migrations_to(&mut conn, 9).unwrap();
+        conn.execute_batch(
+            "INSERT INTO events (id, name, overrides) VALUES (1, 'old', '{\"copies\":2}');
+             INSERT INTO uploads (id, state) VALUES (4, 'done');
+             INSERT INTO media_jobs (id, event_id, session_id, kind, spec, state, progress, enqueued_at, encode_ms)
+                 VALUES (7, 1, 3, 'boomerang', '{}', 'done', 100, 5, 9);
+             INSERT INTO media (id, event_id, job_id, kind, path, width, height, duration_ms, size, upload_id, created_at)
+                 VALUES (8, 1, 7, 'gif', 'a.gif', 2, 3, 4, 5, 4, 6);",
+        )
+        .unwrap();
+
+        run_migrations(&mut conn).unwrap();
+
+        assert_eq!(schema_version(&conn).unwrap(), 10);
+        let job = "SELECT COUNT(*) FROM media_jobs WHERE id=7 AND event_id=1 AND session_id=3 AND kind='boomerang' AND state='done' AND progress=100 AND enqueued_at=5 AND encode_ms=9";
+        assert_eq!(count(&conn, job), 1);
+        let media = "SELECT COUNT(*) FROM media WHERE id=8 AND event_id=1 AND job_id=7 AND kind='gif' AND path='a.gif' AND width=2 AND height=3 AND duration_ms=4 AND size=5 AND upload_id=4 AND created_at=6";
+        assert_eq!(count(&conn, media), 1);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM pragma_foreign_key_check"), 0);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM events WHERE event_type IS NULL AND theme IS NULL AND overrides='{\"copies\":2}'"), 1);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM uploads WHERE session_key IS NULL"), 1);
+        for idx in ["idx_media_jobs_state", "idx_media_jobs_event_kind", "idx_media_job", "idx_media_event"] {
+            assert_eq!(count(&conn, &format!("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='{idx}'")), 1, "{idx}");
+        }
+
+        conn.execute("INSERT INTO media_jobs (id, kind, spec) VALUES (10, 'session', '{}')", []).unwrap();
+        conn.execute("INSERT INTO media (job_id, kind, path, created_at) VALUES (10, 'session', 's.mp4', 1)", []).unwrap();
+        assert!(conn.execute("INSERT INTO media_jobs (kind, spec) VALUES ('mp3', '{}')", []).is_err());
+        assert!(conn.execute("INSERT INTO media (kind, path, created_at) VALUES ('mp3', 'x', 1)", []).is_err());
+        assert!(conn.execute("INSERT INTO media (job_id, kind, path, created_at) VALUES (999, 'gif', 'x', 1)", []).is_err(), "job_id still references media_jobs");
+
+        // The rebuilt tables keep their ON DELETE SET NULL links.
+        conn.execute_batch("DELETE FROM media_jobs WHERE id=7; DELETE FROM uploads WHERE id=4; DELETE FROM events WHERE id=1;").unwrap();
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM media WHERE id=8 AND job_id IS NULL AND upload_id IS NULL AND event_id IS NULL"), 1);
+    }
+
+    #[test]
+    fn event_templates_go_away_with_their_event() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        run_migrations(&mut conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO events (id, name) VALUES (1, 'a');
+             INSERT INTO event_templates (event_id, doc) VALUES (1, '{}');
+             INSERT INTO template_assets (id, event_id, name, path, width, height, sha256) VALUES ('x', 1, 'n', 'p', 1, 1, 'h');",
+        )
+        .unwrap();
+        assert!(conn.execute("INSERT INTO event_templates (event_id, doc) VALUES (2, '{}')", []).is_err());
+        conn.execute("DELETE FROM events WHERE id=1", []).unwrap();
+        assert_eq!(count(&conn, "SELECT (SELECT COUNT(*) FROM event_templates) + (SELECT COUNT(*) FROM template_assets)"), 0);
     }
 
     #[test]
