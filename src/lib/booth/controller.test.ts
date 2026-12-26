@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEffectRunner, printOutcomeFromStatus, type ControllerDeps } from "./controller";
+import { printOutcomeFromError } from "./controller";
 import type { BoothEvent } from "./machine";
 
 function setup(over: Partial<ControllerDeps> = {}) {
@@ -161,5 +162,13 @@ describe("clip effects", () => {
     await vi.advanceTimersByTimeAsync(0);
     runner.run([{ type: "cancelTimers" }]);
     expect(cancelClip).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("printOutcomeFromError", () => {
+  it("tells apart the refusals that leave nothing to print", () => {
+    expect(printOutcomeFromError("event_print_limit")).toEqual({ ok: false, reason: "limit" });
+    expect(printOutcomeFromError("no printer available")).toEqual({ ok: false, reason: "noPrinter" });
+    expect(printOutcomeFromError("boom")).toBeNull();
   });
 });

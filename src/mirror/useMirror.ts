@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { printOutcomeFromStatus } from "../lib/booth/controller";
+import { printOutcomeFromError, printOutcomeFromStatus } from "../lib/booth/controller";
 import { finishSession, limitCodeFromError, startSession, type EffectiveSettings, type LimitCode } from "../lib/booth/events";
 import { createSessionTracker } from "../lib/booth/sessions";
 import { capturePhoto } from "../lib/camera";
@@ -110,7 +110,8 @@ export function useMirror(
         try {
           await enqueuePrint({ compositionId, printer, copies });
         } catch (e) {
-          if (limitCodeFromError(e) === "event_print_limit") return { ok: false, reason: "limit" };
+          const refused = printOutcomeFromError(e);
+          if (refused) return refused;
           throw e;
         }
         const name = printer ?? (await listPrinters()).find((p) => p.is_default)?.name;

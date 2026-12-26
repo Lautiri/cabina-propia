@@ -1,9 +1,9 @@
 /** The guest booth: live camera plus the screen of the current phase, themed by the event. */
-import { useCallback, useMemo, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
 import type { EffectiveSettings } from "../lib/booth/events";
 import { makeT } from "../lib/booth/i18n";
-import type { BoothState } from "../lib/booth/machine";
-import type { QrState } from "../lib/booth/shareQr";
+import { showDurationMs, willPrint, type BoothState } from "../lib/booth/machine";
+import { combinedShare, type QrState } from "../lib/booth/shareQr";
 import { resolveTheme, themeVars } from "../lib/booth/theme";
 import LivePreview from "./LivePreview";
 import QuickAccess, { useQuickSettings } from "./QuickSettings";
@@ -53,6 +53,12 @@ export default function GuestBooth({ state, flow, send, deviceId, active, blocke
   const t = useMemo(() => makeT(settings.language), [settings.language]);
   const art = useEventOverlay(settings.eventId, settings.designRemoteId);
   const videoQr = useShareQr(state.phase, state.sessionClip?.uploadId ?? null, "upload");
+  // The final screen stays up longer while a code (photos or video) is pending or on screen.
+  const share = combinedShare(qr, videoQr);
+  const onFinalScreen = state.phase === "printing" || state.phase === "thanks";
+  useEffect(() => {
+    if (onFinalScreen) send({ type: "shareState", share });
+  }, [onFinalScreen, share, send]);
   const busy = quick.stage !== "closed";
   const guardedSend = useCallback<Send>(
     (event) => {
@@ -95,7 +101,8 @@ export default function GuestBooth({ state, flow, send, deviceId, active, blocke
         <SessionShow
           t={t}
           since={state.phaseSince}
-          durationMs={state.config.printShowMs}
+          durationMs={showDurationMs(state)}
+          printing={willPrint(state)}
           slideMs={settings.photoSlideSeconds * 1000}
           captureIds={state.captureIds}
           video={state.sessionClip}

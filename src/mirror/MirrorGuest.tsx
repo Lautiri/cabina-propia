@@ -10,6 +10,8 @@ import LivePreview from "../booth/LivePreview";
 import ClipPlayer from "../booth/ClipPlayer";
 import ProgressRing from "../booth/ProgressRing";
 import { useShareQr } from "../booth/useShareQr";
+import { combinedShare } from "../lib/booth/shareQr";
+import { mirrorPrints, mirrorShowMs } from "../lib/mirror/machine";
 import type { MirrorScript } from "../lib/mirror/script";
 import { shouldForwardKey, startTriggers, triggerKey, type TriggerMessage } from "../lib/mirror/triggers";
 import { useMirror } from "./useMirror";
@@ -53,9 +55,10 @@ export default function MirrorGuest(props: Props) {
   const art = useEventOverlay(flow.eventId, flow.designRemoteId);
   const t = useMemo(() => makeT(flow.language), [flow.language]);
 
+  const share = combinedShare(qr, videoQr);
   useEffect(() => {
-    send({ type: "shareState", share: qr.status });
-  }, [qr.status, send]);
+    send({ type: "shareState", share });
+  }, [share, send]);
 
   // The operator opening the settings resets the guest flow.
   useEffect(() => {
@@ -95,7 +98,7 @@ export default function MirrorGuest(props: Props) {
   const warning = printWarningText(state.printWarning, t);
   const style = { ...themeVars(resolveTheme(flow)), ...(accent ? { "--brand-accent": accent } : {}) } as CSSProperties;
   const title = flow.welcomeText.trim();
-  const showing = state.phase === "thanks" && state.config.showMs !== null;
+  const showing = state.phase === "thanks" && state.config.experience === "strip";
 
   return (
     <div className={`mirror phase-${state.phase}`} style={style}>
@@ -193,7 +196,8 @@ export default function MirrorGuest(props: Props) {
         <SessionShow
           t={t}
           since={state.phaseSince}
-          durationMs={state.config.showMs ?? 0}
+          durationMs={mirrorShowMs(state)}
+          printing={mirrorPrints(state)}
           slideMs={flow.photoSlideSeconds * 1000}
           captureIds={state.captureIds}
           video={state.sessionClip}

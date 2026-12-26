@@ -29,7 +29,7 @@ const es = {
   printing: "Imprimiendo…",
   // Thanks
   thanksTitle: "¡Gracias!",
-  thanksBody: "Tu foto ya sale. ¡Que la disfrutes!",
+  thanksBody: "Tu foto quedó guardada. ¡Que la disfrutes!",
   warnPaperOut: "Se nos acabó el papel. Tu foto quedó guardada: avisale al operador.",
   warnPrintOther: "No pudimos imprimir ahora, pero tu foto quedó guardada.",
   // Errors
@@ -522,7 +522,7 @@ const en: Record<TKey, string> = {
   composing: "Putting your photo together…",
   printing: "Printing…",
   thanksTitle: "Thank you!",
-  thanksBody: "Your photo is on its way. Enjoy!",
+  thanksBody: "Your photo is saved. Enjoy!",
   warnPaperOut: "We ran out of paper. Your photo is saved: please tell the operator.",
   warnPrintOther: "We could not print right now, but your photo is saved.",
   errCamera: "We could not use the camera",

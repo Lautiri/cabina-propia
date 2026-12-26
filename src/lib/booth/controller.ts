@@ -2,6 +2,7 @@
  * Thin imperative shell around the pure reducer: runs the effects it emits
  * (timers and Tauri calls) and reports results back as events.
  */
+import { limitCodeFromError } from "./events";
 import type { BoothEvent, Effect, PrintWarning } from "./machine";
 import type { PrinterStatus } from "../printing";
 import type { ClipKind, ClipPhase, ClipResult } from "../media/clip";
@@ -26,6 +27,14 @@ export interface ControllerDeps {
   /** Stops a clip job whose guest walked away. */
   cancelClip?(jobId: number): Promise<unknown>;
   sessionVideo?: SessionVideoRecorder;
+}
+
+/** The enqueue refusals that leave nothing to print; null for any other failure. */
+export function printOutcomeFromError(e: unknown): PrintOutcome | null {
+  if (limitCodeFromError(e) === "event_print_limit") return { ok: false, reason: "limit" };
+  // `QueueError::NoPrinter` on the Rust side.
+  const message = e instanceof Error ? e.message : String(e);
+  return message.includes("no printer available") ? { ok: false, reason: "noPrinter" } : null;
 }
 
 /** The job is queued either way; this only decides which message the guest sees. */

@@ -1,7 +1,7 @@
 /**
- * The print show: the session photos (and video) rotate for the configured time while the strip prints,
- * with the share codes on the same screen. Shared by the booth and the mirror. It never claims the print
- * finished: the bar is only the configured time.
+ * The session show: the photos (and video) rotate with the share codes on the same screen, for the print
+ * time while the strip prints or for the farewell when nothing does. Shared by the booth and the mirror.
+ * It never claims the print finished: the bar is only the time the screen stays up.
  */
 import { useEffect, useState } from "react";
 import type { TFunction } from "../lib/booth/i18n";
@@ -23,6 +23,8 @@ interface Props {
   qr: QrState;
   videoQr: QrState;
   warning: string | null;
+  /** False when nothing is printed: the show never says anything is printing. */
+  printing?: boolean;
   /** Operator texts (thanks message, phone). */
   notes?: string[];
   onDone: () => void;
@@ -49,7 +51,7 @@ function ShareCode({ t, qr, label, hasVideo = false }: { t: TFunction; qr: QrSta
   );
 }
 
-export default function SessionShow({ t, since, durationMs, slideMs, captureIds, video, qr, videoQr, warning, notes = [], onDone }: Props) {
+export default function SessionShow({ t, since, durationMs, slideMs, captureIds, video, qr, videoQr, warning, printing = true, notes = [], onDone }: Props) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), TICK_MS);
@@ -67,7 +69,7 @@ export default function SessionShow({ t, since, durationMs, slideMs, captureIds,
 
   return (
     <div className="g-screen g-show">
-      <h1 className="g-title g-show-title">{t(warning ? "thanksTitle" : "printingTitle")}</h1>
+      <h1 className="g-title g-show-title">{t(printing && !warning ? "printingTitle" : "thanksTitle")}</h1>
 
       {/* Every slide stays mounted so nothing is loaded again on each turn. */}
       <figure className="g-show-media">

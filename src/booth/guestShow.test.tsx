@@ -107,6 +107,12 @@ describe("print show", () => {
     expect(screen.getByText(t("shareScanBoth"))).toBeTruthy();
   });
 
+  it("never says anything is printing when nothing prints", () => {
+    render(show({ printing: false }));
+    expect(screen.queryByText(t("printingTitle"))).toBeNull();
+    expect(screen.getByText(t("thanksTitle"))).toBeTruthy();
+  });
+
   it("keeps the pending and offline states", () => {
     const { rerender } = render(show({ qr: { status: "pending", compositionId: 1, since: 0 } }));
     expect(screen.getByText(t("shareUploading"))).toBeTruthy();

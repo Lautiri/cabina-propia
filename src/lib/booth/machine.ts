@@ -78,7 +78,7 @@ export type Phase =
   | "error";
 
 export type ErrorKind = "camera" | "compose" | "clip";
-export type PrintWarning = "paperOut" | "other" | "limit";
+export type PrintWarning = "paperOut" | "other" | "limit" | "noPrinter";
 /** Mirror of the Thanks-screen QR state (see shareQr.ts); only decides how long thanks stays up. */
 export type ShareHold = "off" | "pending" | "ready" | "offline";
 
@@ -153,6 +153,19 @@ export type Effect =
   | { type: "cancelTimers" };
 
 const NONE: Effect[] = [];
+
+/** False when no print will ever come out, so the guest must not be told one is on its way. */
+export function willPrint(s: { config: { copies: number }; printWarning: PrintWarning | null }): boolean {
+  return s.config.copies > 0 && s.printWarning !== "limit" && s.printWarning !== "noPrinter";
+}
+
+const holdsShare = (share: ShareHold): boolean => share === "pending" || share === "ready";
+
+/** How long the print show stays up: the print time, or the farewell when nothing prints. */
+export function showDurationMs(s: BoothState): number {
+  if (willPrint(s)) return s.config.printShowMs;
+  return holdsShare(s.share) ? s.config.thanksQrMs : s.config.thanksMs;
+}
 
 export function initialState(config: MachineConfig, now = 0): BoothState {
   return {
@@ -264,11 +277,10 @@ export function reduce(s: BoothState, e: BoothEvent): Result {
       return s.phase === "idle" ? stay(s) : stay({ ...s, lastActivityAt: e.now });
 
     case "tick": {
-      // The show lasts the configured time: inactivity never cuts it.
-      if (s.phase === "printing" && e.now - s.phaseSince >= s.config.printShowMs) return toIdle(s, e.now);
+      // The show has its own duration: inactivity never cuts it.
+      if (s.phase === "printing" && e.now - s.phaseSince >= showDurationMs(s)) return toIdle(s, e.now);
       if (s.phase === "thanks") {
-        const holding = s.share === "pending" || s.share === "ready";
-        if (e.now - s.phaseSince >= (holding ? s.config.thanksQrMs : s.config.thanksMs)) return toIdle(s, e.now);
+        if (e.now - s.phaseSince >= (holdsShare(s.share) ? s.config.thanksQrMs : s.config.thanksMs)) return toIdle(s, e.now);
       }
       if (INTERACTIVE.includes(s.phase) && e.now - s.lastActivityAt >= s.config.inactivityMs) return toIdle(s, e.now);
       return stay(s);
@@ -367,7 +379,9 @@ export function reduce(s: BoothState, e: BoothEvent): Result {
       return [
         { ...s, phase: "printing", compositionId: e.compositionId, phaseSince: e.now },
         [
-          { type: "print", compositionId: e.compositionId, copies: s.config.copies, session: s.session },
+          ...(s.config.copies > 0
+            ? [{ type: "print", compositionId: e.compositionId, copies: s.config.copies, session: s.session } as const]
+            : []),
           ...(s.config.sessionVideo ? [{ type: "acceptSessionVideo" } as const] : []),
         ],
       ];

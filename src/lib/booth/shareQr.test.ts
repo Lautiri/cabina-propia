@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialQr, QR_TIMEOUT_MS, reduceQr, type QrState } from "./shareQr";
+import { combinedShare, initialQr, QR_TIMEOUT_MS, reduceQr, type QrState } from "./shareQr";
 
 const T0 = 1_000;
 const ready = { compositionId: 7, shareUrl: "https://s.test/x", qrSvg: "<svg/>" };
@@ -105,5 +105,20 @@ describe("session share link", () => {
 
   it("is a photos-only code otherwise", () => {
     expect(reduceQr(entered, { ...share, coversSession: false })).not.toHaveProperty("coversSession");
+  });
+});
+
+describe("combinedShare", () => {
+  const pending: QrState = { status: "pending", compositionId: 1, since: T0 };
+  const offline: QrState = { status: "offline", compositionId: 1 };
+
+  it("holds the screen for the video code when the photo code holds nothing", () => {
+    expect(combinedShare(initialQr, pending)).toBe("pending");
+    expect(combinedShare(offline, pending)).toBe("pending");
+  });
+
+  it("otherwise follows the photo code", () => {
+    expect(combinedShare(pending, offline)).toBe("pending");
+    expect(combinedShare(offline, initialQr)).toBe("offline");
   });
 });

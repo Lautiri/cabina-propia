@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildMachineConfig, initialState, reduce, type BoothEvent, type BoothState, type Effect } from "./machine";
+import { buildMachineConfig, initialState, reduce, showDurationMs, type BoothEvent, type BoothState, type Effect } from "./machine";
 import { deriveSessionEvents } from "./sessions";
 
 const base = { countdownSeconds: 1, shotsPerSession: 2, delayBetweenShotsMs: 0, maxRetakes: 1, inactivityTimeoutSeconds: 10, copies: 1 };
@@ -69,6 +69,29 @@ describe("print show", () => {
     expect(deriveSessionEvents(composing, show)).toMatchObject([{ type: "finish", payload: { outcome: "completed", printedCopies: 1 } }]);
     expect(deriveSessionEvents(show, run(show, { type: "done" })[0])).toEqual([]);
     expect(deriveSessionEvents(show, run(show, { type: "reset" })[0])).toEqual([]);
+  });
+});
+
+describe("show when nothing prints", () => {
+  const refused = (reason: "limit" | "noPrinter") => run(printing()[0], { type: "printResult", session: 1, ok: false, reason, now: 2000 })[0];
+
+  it("lasts the farewell, or the QR farewell while a code is pending or ready", () => {
+    for (const reason of ["limit", "noPrinter"] as const) {
+      const s = refused(reason);
+      expect(run(s, { type: "tick", now: 1000 + config.thanksMs - 1 })[0].phase).toBe("printing");
+      expect(run(s, { type: "tick", now: 1000 + config.thanksMs })[0].phase).toBe("idle");
+      const [held] = run(s, { type: "shareState", share: "pending" });
+      expect(run(held, { type: "tick", now: 1000 + config.thanksQrMs - 1 })[0].phase).toBe("printing");
+      expect(run(held, { type: "tick", now: 1000 + config.thanksQrMs })[0].phase).toBe("idle");
+    }
+  });
+
+  it("sends no print job for zero copies", () => {
+    const none = buildMachineConfig({ ...base, copies: 0, sessionVideo: true }, 2);
+    const composing = { ...run(reviewing()[0], { type: "accept" })[0], config: none };
+    const [s, fx] = run(composing, { type: "composeDone", session: 1, compositionId: 7 });
+    expect(types(fx)).toEqual(["acceptSessionVideo"]);
+    expect(showDurationMs(s)).toBe(none.thanksMs);
   });
 });
 

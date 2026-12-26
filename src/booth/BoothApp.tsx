@@ -149,10 +149,6 @@ function Booth({ shell, setShell, script, settings, flow, slots, deviceId, view,
   const [editing, setEditing] = useState<EventRecord | null>(null);
   const { state, send } = useBooth(flow, slots, deviceId, setGate);
   const qr = useShareQr(state.phase, state.clip ? state.clip.uploadId : state.compositionId, state.clip ? "upload" : "composition");
-  // Thanks stays up longer while the QR is pending or on screen.
-  useEffect(() => {
-    send({ type: "shareState", share: qr.status });
-  }, [qr.status, send]);
   const t = useMemo(() => makeT(flow.language), [flow.language]);
   const tOperator = useMemo(() => makeT(settings.language), [settings.language]);
   const tapsRef = useRef<number[]>([]);

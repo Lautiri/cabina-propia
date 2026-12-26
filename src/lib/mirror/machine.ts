@@ -69,11 +69,11 @@ export function buildMirrorConfig(i: MirrorConfigInput): MirrorConfig {
     thanksQrMs: THANKS_QR_MS,
     cooldownMs: i.cooldownSeconds * 1000,
     errorMs: ERROR_MS,
-    print: i.print,
+    print: i.print && i.copies > 0,
     copies: i.copies,
     experience: i.experience ?? "strip",
     videoSeconds: i.videoSeconds ?? 10,
-    showMs: i.print && (i.experience ?? "strip") === "strip" && i.printShowSeconds !== undefined ? i.printShowSeconds * 1000 : null,
+    showMs: i.print && i.copies > 0 && (i.experience ?? "strip") === "strip" && i.printShowSeconds !== undefined ? i.printShowSeconds * 1000 : null,
     sessionVideo: (i.sessionVideo ?? false) && (i.experience ?? "strip") === "strip",
   };
 }
@@ -226,8 +226,14 @@ function advance(s: MirrorState, index: number, now: number): Result {
   return withTimer({ ...s, phase: "script", stepIndex: index, phaseSince: now }, step.ms, soundFx(step.sound));
 }
 
-function thanksTotal(s: MirrorState): number {
-  if (s.config.showMs !== null) return s.config.showMs;
+/** A print show was configured and the printer has not refused the job. */
+export function mirrorPrints(s: MirrorState): boolean {
+  return s.config.showMs !== null && s.printWarning !== "limit" && s.printWarning !== "noPrinter";
+}
+
+/** How long thanks stays up: the print time, or the farewell when nothing prints. */
+export function mirrorShowMs(s: MirrorState): number {
+  if (s.config.showMs !== null && mirrorPrints(s)) return s.config.showMs;
   return s.share === "pending" || s.share === "ready" ? s.config.thanksQrMs : s.config.thanksMs;
 }
 
@@ -291,10 +297,10 @@ export function reduceMirror(s: MirrorState, e: MirrorEvent): Result {
         case "script":
           return advance(s, s.stepIndex + 1, e.now);
         case "reveal":
-          return withTimer({ ...s, phase: "thanks", phaseSince: e.now }, thanksTotal(s));
+          return withTimer({ ...s, phase: "thanks", phaseSince: e.now }, mirrorShowMs(s));
         case "thanks": {
           // The QR may have started to upload after the timer was armed: wait out the longer hold.
-          const left = thanksTotal(s) - (e.now - s.phaseSince);
+          const left = mirrorShowMs(s) - (e.now - s.phaseSince);
           return left > 0 ? withTimer(s, left) : enterCooldown(s, e.now);
         }
         case "cooldown":
@@ -349,7 +355,12 @@ export function reduceMirror(s: MirrorState, e: MirrorEvent): Result {
 
     case "printResult":
       // The photo is already saved: a printer problem is a note on the thanks screen, never a stop.
+    {
       if ((s.phase !== "reveal" && s.phase !== "thanks") || e.session !== s.session) return stay(s);
-      return stay({ ...s, printWarning: e.ok ? null : e.reason });
+      const next: MirrorState = { ...s, printWarning: e.ok ? null : e.reason };
+      // A refusal during the show shortens it: the armed print-time timer must be replaced.
+      if (s.phase !== "thanks" || mirrorShowMs(next) >= mirrorShowMs(s)) return stay(next);
+      return withTimer(next, Math.max(0, mirrorShowMs(next) - (e.now - s.phaseSince)));
+    }
   }
 }

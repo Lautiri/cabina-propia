@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { capturePhoto } from "../lib/camera";
 import { composeStrip } from "../lib/compositor";
 import { enqueuePrint, listPrinters, printerStatus } from "../lib/printing";
-import { createEffectRunner, printOutcomeFromStatus, type ControllerDeps } from "../lib/booth/controller";
+import { createEffectRunner, printOutcomeFromError, printOutcomeFromStatus, type ControllerDeps } from "../lib/booth/controller";
 import { finishSession, limitCodeFromError, startSession, type LimitCode } from "../lib/booth/events";
 import { buildMachineConfig, initialState, reduce, type BoothEvent, type BoothState } from "../lib/booth/machine";
 import { cancelMediaJob, runClip } from "../lib/media/api";
@@ -64,7 +64,8 @@ export function useBooth(settings: BoothSettings, slots: number, deviceId: strin
           // Queued regardless: the queue holds the job until the printer recovers.
           await enqueuePrint({ compositionId, printer, copies });
         } catch (e) {
-          if (limitCodeFromError(e) === "event_print_limit") return { ok: false, reason: "limit" };
+          const refused = printOutcomeFromError(e);
+          if (refused) return refused;
           throw e;
         }
         const name = printer ?? (await listPrinters()).find((p) => p.is_default)?.name;

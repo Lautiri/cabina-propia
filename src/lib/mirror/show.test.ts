@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildMirrorConfig, initialMirrorState, reduceMirror, type MirrorEffect, type MirrorEvent, type MirrorState } from "./machine";
+import { buildMirrorConfig, initialMirrorState, mirrorPrints, mirrorShowMs, reduceMirror, type MirrorEffect, type MirrorEvent, type MirrorState } from "./machine";
 import { DEFAULT_SCRIPT } from "./script";
 
 const input = { script: DEFAULT_SCRIPT, shotsPerSession: 1, slots: 1, posePrompts: false, cooldownSeconds: 2, print: true, copies: 1 };
@@ -42,6 +42,39 @@ describe("mirror print show", () => {
   it("keeps the short farewell without printing", () => {
     const [, fx] = drive("thanks", buildMirrorConfig({ ...input, print: false, printShowSeconds: 45 }));
     expect(fx.filter((f) => f.type === "setTimer").pop()).toMatchObject({ ms: 6000 });
+  });
+});
+
+describe("mirror show when nothing prints", () => {
+  const silent = buildMirrorConfig({ ...input, print: false, printShowSeconds: 45, sessionVideo: true });
+  const lastMs = (fx: MirrorEffect[]) => fx.filter((f) => f.type === "setTimer").pop();
+
+  it("waits the QR farewell while a code is pending or ready, never the print time", () => {
+    const [s] = drive("thanks", silent);
+    expect(mirrorShowMs(s)).toBe(silent.thanksMs);
+    expect(mirrorShowMs(step(s, { type: "shareState", share: "ready" })[0])).toBe(silent.thanksQrMs);
+  });
+
+  it("drops to the farewell when the printer refuses after the show began", () => {
+    for (const reason of ["limit", "noPrinter"]) {
+      const [s] = drive("thanks");
+      const [next, fx] = step(s, { type: "printResult", session: s.session, ok: false, reason, now: 1000 });
+      expect(lastMs(fx)).toMatchObject({ ms: config.thanksMs - 1000 });
+      expect(mirrorPrints(next)).toBe(false);
+    }
+  });
+
+  it("keeps the print time for a queued job that will print later", () => {
+    const [s] = drive("thanks");
+    const [next, fx] = step(s, { type: "printResult", session: s.session, ok: false, reason: "paperOut" });
+    expect(fx).toEqual([]);
+    expect(mirrorShowMs(next)).toBe(45_000);
+  });
+
+  it("prints nothing for zero copies", () => {
+    const [s, fx] = drive("thanks", buildMirrorConfig({ ...input, copies: 0, printShowSeconds: 45 }));
+    expect(types(fx)).not.toContain("print");
+    expect(mirrorShowMs(s)).toBe(s.config.thanksMs);
   });
 });
 

@@ -16,6 +16,12 @@ export type QrState =
 
 export const initialQr: QrState = { status: "off" };
 
+/** What holds the final screen: any code still pending or on screen, photos or video. */
+export function combinedShare(qr: QrState, videoQr: QrState): QrState["status"] {
+  const holds = (s: QrState) => s.status === "pending" || s.status === "ready";
+  return !holds(qr) && holds(videoQr) ? videoQr.status : qr.status;
+}
+
 export type UploadStatusState = "queued" | "uploading" | "completing" | "done" | "failed" | "cancelled";
 
 /** Answer of `get_share_status`; `null` means no upload exists for the composition. */

@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 import { parseEffectiveSettings } from "../lib/booth/events";
+import { makeT } from "../lib/booth/i18n";
 import { buildMirrorConfig, initialMirrorState, type MirrorState } from "../lib/mirror/machine";
 import { DEFAULT_SCRIPT } from "../lib/mirror/script";
 
@@ -9,6 +10,7 @@ const h = vi.hoisted(() => ({ state: null as unknown, qr: { status: "off" } as u
 
 vi.mock("./useMirror", () => ({ useMirror: () => ({ state: h.state, send: vi.fn(), revealUrl: null }) }));
 vi.mock("../booth/useShareQr", () => ({ useShareQr: () => h.qr }));
+vi.mock("../lib/booth/api", () => ({ captureThumbnailUrl: vi.fn(async (id: number) => `blob:${id}`), verifyOperatorPin: vi.fn() }));
 vi.mock("../booth/LivePreview", () => ({ default: () => <div data-testid="preview" /> }));
 vi.mock("../booth/ClipPlayer", () => ({ default: () => <div /> }));
 vi.mock("../lib/mirror/triggers", () => ({
@@ -20,6 +22,7 @@ vi.mock("../lib/mirror/triggers", () => ({
 import MirrorGuest from "./MirrorGuest";
 
 afterEach(cleanup);
+const t = makeT("es");
 const flow = parseEffectiveSettings({});
 const config = buildMirrorConfig({
   script: DEFAULT_SCRIPT,
@@ -69,8 +72,23 @@ describe("MirrorGuest presentation", () => {
     expect(container.querySelector(".spinner")).toBeNull();
   });
 
-  it("thanks shows the QR on a white card with a caption", () => {
-    const { container } = show({ phase: "thanks", compositionId: 1 }, { status: "ready", shareUrl: "u", qrSvg: "<svg></svg>" });
+  it("a strip that is not printed still shows the photos, the video and both codes", () => {
+    const video = { jobId: 1, mediaId: 2, kind: "video" as const, width: 4, height: 3, uploadId: 3 };
+    const { container, queryByText, getByRole } = show(
+      { phase: "thanks", compositionId: 1, captureIds: [1, 2], sessionClip: video },
+      { status: "ready", shareUrl: "u", qrSvg: "<svg></svg>" },
+    );
+    expect(container.querySelectorAll(".g-slide")).toHaveLength(3);
+    expect(getByRole("img", { name: t("qrPhotos") })).toBeTruthy();
+    expect(getByRole("img", { name: t("qrVideo") })).toBeTruthy();
+    expect(queryByText(t("printingTitle"))).toBeNull();
+    expect(queryByText(t("thanksBody"))).toBeNull();
+  });
+
+  it("thanks shows a clip's QR on a white card with a caption", () => {
+    const clipConfig = { ...config, experience: "video" as const };
+    const clip = { jobId: 1, mediaId: 2, kind: "video" as const, width: 4, height: 3, uploadId: 3 };
+    const { container } = show({ phase: "thanks", config: clipConfig, clip }, { status: "ready", shareUrl: "u", qrSvg: "<svg></svg>" });
     expect(container.querySelector(".mirror-qr-code svg")).not.toBeNull();
     expect(container.querySelector(".mirror-qr-caption")?.textContent).toBeTruthy();
   });
